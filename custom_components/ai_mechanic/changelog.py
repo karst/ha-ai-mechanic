@@ -3,6 +3,7 @@
 from .const import VERSION
 
 CHANGES: dict[str, list[str]] = {
+    "0.10.1": ["The Linux update warns you if an old Claude window is still open."],
     "0.10.0": [
         "I can edit your YAML files and packages. I keep your comments and folders, "
         "and put a file back if Home Assistant finds a mistake in it.",

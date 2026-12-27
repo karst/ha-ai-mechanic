@@ -9,4 +9,21 @@ cp "$here"/systemd/* "$HOME/.config/systemd/user/"
 systemctl --user daemon-reload
 systemctl --user enable --now ai-mechanic-update.timer
 systemctl --user try-restart ai-mechanic.service
-echo "✅ Updated."
+echo "✅ Files updated."
+
+# A Claude that was started by hand keeps its old version, and takes the
+# Telegram messages away from the service.
+start="systemctl --user enable --now ai-mechanic.service ai-mechanic-heartbeat.timer ai-mechanic-refresh.timer ai-mechanic-update.timer"
+for pid in $(pgrep -u "$(id -u)" -f -- '--channels plugin:telegram' || true); do
+  if ! grep -q 'ai-mechanic\.service' "${AI_MECHANIC_PROC:-/proc}/$pid/cgroup" 2>/dev/null; then
+    echo "⚠️ Claude is still running in another window, with the old version."
+    echo "Type /exit there, and then run this:"
+    echo "  $start"
+    echo "  systemctl --user restart ai-mechanic.service"
+    exit 0
+  fi
+done
+if ! systemctl --user is-active --quiet ai-mechanic.service; then
+  echo "⚠️ Claude isn't running in the background yet. Start it with:"
+  echo "  $start"
+fi
