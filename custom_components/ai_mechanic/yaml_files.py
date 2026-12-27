@@ -100,7 +100,7 @@ def _read(path: Path) -> str:
         return file.read()
 
 
-def _hide(text: str) -> str:
+def hide_secrets(text: str) -> str:
     """Hide passwords and keys that are written in the file itself."""
     lines = []
     block: int | None = None
@@ -133,7 +133,7 @@ def list_files(root: Path, search: str | None) -> dict[str, Any]:
         }
     found = []
     for path in files:
-        for number, line in enumerate(_hide(_read(path)).splitlines(), 1):
+        for number, line in enumerate(hide_secrets(_read(path)).splitlines(), 1):
             if search.lower() in line.lower():
                 name = str(path.relative_to(root))
                 found.append({"file": name, "line": number, "text": line.strip()[:200]})
@@ -142,7 +142,7 @@ def list_files(root: Path, search: str | None) -> dict[str, Any]:
 
 def read_file(root: Path, name: str, start: int) -> str:
     """Return a file, without the passwords in it."""
-    lines = _hide(_read(_open(root, name))).splitlines()
+    lines = hide_secrets(_read(_open(root, name))).splitlines()
     start = max(start, 1)
     part = lines[start - 1 : start - 1 + MAX_LINES]
     text = "\n".join(part)

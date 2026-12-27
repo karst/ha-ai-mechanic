@@ -3,6 +3,10 @@
 from .const import VERSION
 
 CHANGES: dict[str, list[str]] = {
+    "0.11.0": [
+        "When I can't do something, I write a request that you can paste to Claude, "
+        "so that it can give me the ability.",
+    ],
     "0.10.1": ["The Linux update warns you if an old Claude window is still open."],
     "0.10.0": [
         "I can edit your YAML files and packages. I keep your comments and folders, "

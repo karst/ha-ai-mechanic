@@ -22,6 +22,7 @@ from . import dashboards, fixes, yaml_files
 from .changelog import CHANGES
 from .const import CONF_KEY, MAX_LINES, VERSION
 from .mechanic import Mechanic
+from .requests import make_request
 from .scanner import IGNORABLE
 
 _LOGGER = logging.getLogger(__name__)
@@ -264,6 +265,37 @@ TOOLS = [
             }
         },
     ),
+    _tool(
+        "request_ability",
+        "Write a request for an ability you don't have. The user pastes it to the "
+        "Claude that maintains AI Mechanic. Changes nothing in the home.",
+        {
+            "goal": {"type": "string", "description": "What the user wants to achieve"},
+            "stopped_by": {
+                "type": "string",
+                "description": "What you tried, and the exact message or missing tool "
+                "that stopped you",
+            },
+            "needs": {
+                "type": "string",
+                "description": "The smallest ability that would solve it: what it "
+                "should do, with which input, and what it should return",
+            },
+        },
+        optional={
+            "details": {
+                "type": "string",
+                "description": "Facts that help to build it, such as entity IDs, "
+                "integrations or file names. No passwords",
+            }
+        },
+    ),
+    _tool(
+        "ability_requests",
+        "Show the requests for abilities that were made earlier.",
+        {},
+        True,
+    ),
     _tool("changelog", "What changed in AI Mechanic, and which version each side runs.", {}, True),
     _tool("undo", "Undo the last change to an automation, dashboard or YAML file.", {}),
 ]
@@ -400,6 +432,14 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
         )
         await mechanic.async_changed(undo)
         return "The card is on that dashboard. It can be undone."
+    if name == "request_ability":
+        request = make_request(
+            args, mechanic.claude_version, [tool["name"] for tool in TOOLS]
+        )
+        await mechanic.async_save_request(request)
+        return request["text"]
+    if name == "ability_requests":
+        return _json(mechanic.requests) if mechanic.requests else "There are none."
     if name == "changelog":
         return _json(
             {

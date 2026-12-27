@@ -226,7 +226,7 @@ async def test_mcp_basics(hass, mechanic, hass_client_no_auth):
     init = await (await rpc(client, "initialize", {"protocolVersion": "2025-06-18"})).json()
     assert init["result"]["protocolVersion"] == "2025-06-18"
     names = {t["name"] for t in (await (await rpc(client, "tools/list")).json())["result"]["tools"]}
-    assert "update_automation" in names and len(names) == 30
+    assert "update_automation" in names and len(names) == 32
     assert (await tool(client, "scan"))[0] == "No problems."
     assert (await tool(client, "details", number=4))[1]
     assert (await tool(client, "nope"))[1]
@@ -1002,3 +1002,27 @@ async def test_yaml_new_package(hass, config, hass_client_no_auth):
     assert not (config / "packages/fridge").exists()
     text, failed = await tool(client, "create_yaml", summary="x", file="packages/bad/bad.yaml", content="input_number:\n  a: 5\n")
     assert failed and not (config / "packages/bad").exists()
+
+
+async def test_request_for_missing_ability(hass, mechanic, hass_client_no_auth):
+    from custom_components.ai_mechanic.const import VERSION
+
+    client = await hass_client_no_auth()
+    assert (await tool(client, "ability_requests"))[0] == "There are none."
+    ask = {"goal": "Change the Glances address", "stopped_by": "No tool for it", "needs": "Change the host of an integration"}
+    text, failed = await tool(client, "request_ability", details="host: localhost\napi_token: abc123\nhttp://me:pw99@x", **ask)
+    assert not failed and all(v in text for v in ask.values())
+    assert VERSION in text and "edit_yaml" in text and "localhost" in text
+    assert "abc123" not in text and "pw99" not in text
+    # Fits in one Telegram message, whatever is filled in
+    long = {k: k + "x" * 9000 for k in ("goal", "stopped_by", "needs", "details")}
+    assert len((await tool(client, "request_ability", **long))[0]) < 4000
+    # The same goal again replaces the old one, and they survive a restart
+    await tool(client, "request_ability", **{**ask, "needs": "Something better"})
+    await hass.config_entries.async_reload(mechanic.entry.entry_id)
+    saved = json.loads((await tool(client, "ability_requests"))[0])
+    assert len(saved) == 2 and "Something better" in saved[-1]["text"]
+    for n in range(15):
+        await tool(client, "request_ability", **{**ask, "goal": f"Goal {n}"})
+    assert len(json.loads((await tool(client, "ability_requests"))[0])) == 10
+    assert (await tool(client, "request_ability", goal="", stopped_by="", needs=""))[1]

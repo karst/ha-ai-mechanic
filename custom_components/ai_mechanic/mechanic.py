@@ -49,6 +49,7 @@ from .const import (
     VERSION,
 )
 from .hot_reload import async_hot_reload
+from .requests import add_request
 from .scanner import IGNORABLE, Problem, async_scan, find_urgent, is_own_update, problem_ignored
 
 _LOGGER = logging.getLogger(__name__)
@@ -133,6 +134,7 @@ class Mechanic:
             "updating": None,
             "ignored": [],
             "restarting": False,
+            "requests": [],
             **(stored or {}),
         }
         # Someone who has just installed this doesn't need the history.
@@ -453,6 +455,16 @@ class Mechanic:
         rule = self.ignored.pop(number - 1)
         await self._save()
         return f"Reported again: {rule['what']}, name contains '{rule['text']}'."
+
+    @property
+    def requests(self) -> list[dict[str, str]]:
+        """Return the requests for new abilities, newest last."""
+        return self._data["requests"]
+
+    async def async_save_request(self, request: dict[str, str]) -> None:
+        """Keep a request, so the user can ask for it again."""
+        add_request(self.requests, request)
+        await self._save()
 
     async def async_changed(self, undo: dict[str, Any] | None) -> None:
         """Save how to undo a change."""

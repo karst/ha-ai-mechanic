@@ -16,6 +16,8 @@
       "mcp__mechanic__read_view",
       "Read(~/.claude/channels/telegram/inbox/**)",
       "mcp__mechanic__changelog",
+      "mcp__mechanic__request_ability",
+      "mcp__mechanic__ability_requests",
       "mcp__mechanic__my_automations",
       "mcp__mechanic__list_yaml",
       "mcp__mechanic__read_yaml",
