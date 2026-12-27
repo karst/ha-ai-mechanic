@@ -14,12 +14,11 @@ from typing import Any
 from aiohttp import web
 import voluptuous as vol
 
-from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from . import fixes
-from .const import CONF_KEY, DOMAIN, MAX_LINES
+from .const import CONF_KEY, MAX_LINES, VERSION
 from .mechanic import Mechanic
 from .scanner import IGNORABLE
 
@@ -210,84 +209,63 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
     raise fixes.FixError("Unknown tool.")
 
 
-class _View(HomeAssistantView):
-    requires_auth = False  # checked below, with AI Mechanic's own key
-
-    def _mechanic(self, request: web.Request) -> Mechanic | None:
-        mechanic: Mechanic | None = request.app["hass"].data.get(DOMAIN)
-        given = request.headers.get("Authorization", "").removeprefix("Bearer ")
-        if mechanic and hmac.compare_digest(
-            given.encode(), mechanic.entry.data[CONF_KEY].encode()
-        ):
-            return mechanic
-        return None
+def _key_is_right(mechanic: Mechanic, request: web.Request) -> bool:
+    given = request.headers.get("Authorization", "").removeprefix("Bearer ")
+    return hmac.compare_digest(
+        given.encode(), mechanic.entry.data[CONF_KEY].encode()
+    )
 
 
-class HeartbeatView(_View):
-    """Lets Claude's machine say it's alive."""
-
-    url = "/api/ai_mechanic/heartbeat"
-    name = "api:ai_mechanic:heartbeat"
-
-    async def post(self, request: web.Request) -> web.Response:
-        """Handle a heartbeat."""
-        if not (mechanic := self._mechanic(request)):
-            return web.Response(status=HTTPStatus.UNAUTHORIZED)
+async def async_handle(
+    hass: HomeAssistant, mechanic: Mechanic, kind: str, request: web.Request
+) -> web.Response:
+    """Answer a request that came in through views.py."""
+    if not _key_is_right(mechanic, request):
+        return web.Response(status=HTTPStatus.UNAUTHORIZED)
+    if kind == "heartbeat":
         await mechanic.async_heartbeat()
         return web.json_response({"ok": True})
 
+    try:
+        message = await request.json()
+    except ValueError:
+        message = None
+    if not isinstance(message, dict):
+        return web.Response(status=HTTPStatus.BAD_REQUEST)
+    if "id" not in message:
+        return web.Response(status=HTTPStatus.ACCEPTED)
+    method, params = message.get("method"), message.get("params") or {}
+    reply: dict[str, Any] = {"jsonrpc": "2.0", "id": message["id"]}
+    if method == "initialize":
+        wanted = params.get("protocolVersion")
+        reply["result"] = {
+            "protocolVersion": wanted if wanted in PROTOCOLS else PROTOCOLS[0],
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "ai-mechanic", "version": VERSION},
+        }
+    elif method == "ping":
+        reply["result"] = {}
+    elif method == "tools/list":
+        reply["result"] = {"tools": TOOLS}
+    elif method == "tools/call":
+        reply["result"] = await _tool_result(hass, mechanic, params)
+    else:
+        reply["error"] = {"code": -32601, "message": "Method not found"}
+    return web.json_response(reply)
 
-class McpView(_View):
-    """Minimal stateless MCP server."""
 
-    url = "/api/ai_mechanic/mcp"
-    name = "api:ai_mechanic:mcp"
-
-    async def post(self, request: web.Request) -> web.Response:
-        """Handle one JSON-RPC message."""
-        if not (mechanic := self._mechanic(request)):
-            return web.Response(status=HTTPStatus.UNAUTHORIZED)
-        try:
-            message = await request.json()
-        except ValueError:
-            message = None
-        if not isinstance(message, dict):
-            return web.Response(status=HTTPStatus.BAD_REQUEST)
-        if "id" not in message:
-            return web.Response(status=HTTPStatus.ACCEPTED)
-        method, params = message.get("method"), message.get("params") or {}
-        reply: dict[str, Any] = {"jsonrpc": "2.0", "id": message["id"]}
-        if method == "initialize":
-            wanted = params.get("protocolVersion")
-            reply["result"] = {
-                "protocolVersion": wanted if wanted in PROTOCOLS else PROTOCOLS[0],
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "ai-mechanic", "version": "0.4.0"},
-            }
-        elif method == "ping":
-            reply["result"] = {}
-        elif method == "tools/list":
-            reply["result"] = {"tools": TOOLS}
-        elif method == "tools/call":
-            reply["result"] = await self._tool_result(request, mechanic, params)
-        else:
-            reply["error"] = {"code": -32601, "message": "Method not found"}
-        return web.json_response(reply)
-
-    async def _tool_result(
-        self, request: web.Request, mechanic: Mechanic, params: dict
-    ) -> dict[str, Any]:
-        name = params.get("name", "")
-        failed = False
-        try:
-            text = await _call(
-                request.app["hass"], mechanic, name, params.get("arguments") or {}
-            )
-        except (HomeAssistantError, vol.Invalid) as err:
-            text, failed = str(err), True
-        except (KeyError, TypeError, ValueError) as err:
-            text, failed = f"Wrong or missing input: {err}", True
-        except Exception:
-            _LOGGER.exception("Tool %s failed", name)
-            text, failed = "Something went wrong. See the Home Assistant log.", True
-        return {"content": [{"type": "text", "text": text}], "isError": failed}
+async def _tool_result(
+    hass: HomeAssistant, mechanic: Mechanic, params: dict
+) -> dict[str, Any]:
+    name = params.get("name", "")
+    failed = False
+    try:
+        text = await _call(hass, mechanic, name, params.get("arguments") or {})
+    except (HomeAssistantError, vol.Invalid) as err:
+        text, failed = str(err), True
+    except (KeyError, TypeError, ValueError) as err:
+        text, failed = f"Wrong or missing input: {err}", True
+    except Exception:
+        _LOGGER.exception("Tool %s failed", name)
+        text, failed = "Something went wrong. See the Home Assistant log.", True
+    return {"content": [{"type": "text", "text": text}], "isError": failed}

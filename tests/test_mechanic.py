@@ -1,6 +1,7 @@
 """Tests for AI Mechanic."""
 
 import logging
+import sys
 from unittest.mock import patch
 
 import pytest
@@ -216,7 +217,7 @@ async def test_key_is_required(hass, mechanic, hass_client_no_auth):
         assert (await rpc(client, "tools/list", key=key)).status == 401
     assert (await client.post("/api/ai_mechanic/heartbeat")).status == 401
     await hass.config_entries.async_unload(mechanic.entry.entry_id)
-    assert (await rpc(client, "tools/list")).status == 401
+    assert (await rpc(client, "tools/list")).status == 503
 
 
 async def test_mcp_basics(hass, mechanic, hass_client_no_auth):
@@ -465,8 +466,9 @@ async def test_updates_itself_then_asks(hass, mechanic, aioclient_mock):
     repo = "https://github.com/karst/ha-ai-mechanic"
     hass.states.async_set("update.mech", "on", {"release_url": repo, "installed_version": "bbbbbbb"})
     assert await mechanic.async_scan_now() == []  # not reported as a normal update
-    await mechanic._update_self(None)
-    await mechanic._update_self(None)
+    with patch("custom_components.ai_mechanic.mechanic.async_hot_reload", return_value=False):
+        await mechanic._update_self(None)
+        await mechanic._update_self(None)
     assert [c.data for c in install] == [{"entity_id": "update.mech", "version": "aaaaaaa"}]
     assert len(sent(aioclient_mock)) == 1 and 'Say "restart"' in sent(aioclient_mock)[0]
 
@@ -502,3 +504,98 @@ async def test_restart(hass, mechanic, aioclient_mock, freezer, hass_client_no_a
     assert len(restart) == 1
     await mechanic._back(None)
     assert sent(aioclient_mock)[-1] == "✅ Home Assistant is running again."
+
+
+MODULE = "custom_components.ai_mechanic"
+
+
+@pytest.fixture
+def _keep_modules():
+    """Later tests should get the modules they imported."""
+    from custom_components.ai_mechanic import hot_reload
+
+    old = {k: v for k, v in sys.modules.items() if k == MODULE or k.startswith(f"{MODULE}.")}
+    yield
+    hot_reload._put_back(old)
+
+
+async def _update(hass, aioclient_mock):
+    async_mock_service(hass, "update", "install")
+    aioclient_mock.get(URL, text=COMMIT)
+    hass.states.async_set(
+        "update.mech", "on",
+        {"release_url": "https://github.com/karst/ha-ai-mechanic", "installed_version": "bbbbbbb"},
+    )
+    await hass.data[DOMAIN]._update_self(None)
+    await hass.async_block_till_done()
+
+
+async def test_updates_without_restart(hass, mechanic, aioclient_mock, hass_client_no_auth, _keep_modules):
+    from homeassistant.helpers import issue_registry as ir
+
+    client = await hass_client_no_auth()
+    await mechanic.async_ignore("battery", "Google Maps")
+    for domain in (DOMAIN, "other"):
+        ir.async_create_issue(
+            hass, "marketplace", f"restart_required_{domain}", issue_domain=domain,
+            is_fixable=True, severity=ir.IssueSeverity.WARNING, translation_key="restart_required",
+        )
+    await _update(hass, aioclient_mock)
+    new = hass.data[DOMAIN]
+    assert type(new) is not type(mechanic)  # really new code
+    assert type(new) is sys.modules[f"{MODULE}.mechanic"].Mechanic
+    assert mechanic.entry.state is ConfigEntryState.LOADED
+    assert sent(aioclient_mock) == ["⬆️ I updated myself. No restart needed."]
+    # Same address and key, new code, nothing forgotten
+    assert "Google Maps" in (await tool(client, "ignored"))[0]
+    assert (await rpc(client, "tools/list", key="wrong")).status == 401
+    issues = {i[1] for i in ir.async_get(hass).issues}
+    assert issues == {"restart_required_other"}
+    await hass.services.async_call("button", "press", {"entity_id": "button.ai_mechanic_scan_now"}, blocking=True)
+    assert new.last_scan and hass.states.get("sensor.ai_mechanic_problems").state == "1"
+    options = await hass.config_entries.options.async_init(mechanic.entry.entry_id)
+    assert options["step_id"] == "init"
+
+
+@pytest.mark.parametrize("fault", ["import", "setup", "shell", "manifest"])
+async def test_bad_update_keeps_old_version(hass, mechanic, aioclient_mock, hass_client_no_auth, _keep_modules, fault):
+    from custom_components.ai_mechanic import hot_reload
+
+    client = await hass_client_no_auth()
+    real_import, real_same = hot_reload._import_new, hot_reload._same_base
+
+    async def broken(*_args):
+        raise ValueError("broken")
+
+    def importer(folder):
+        old = real_import(folder)
+        if fault == "import":
+            hot_reload._put_back(old)
+            raise SyntaxError("broken")
+        if fault == "setup":
+            sys.modules[MODULE].async_setup_entry = broken
+        if fault == "shell":
+            sys.modules[f"{MODULE}.const"].SHELL_VERSION = 99
+        return old
+
+    with (
+        patch.object(hot_reload, "_import_new", importer),
+        patch.object(hot_reload, "_same_base", lambda *a: fault != "manifest" and real_same(*a)),
+    ):
+        await _update(hass, aioclient_mock)
+    assert type(hass.data[DOMAIN]) is type(mechanic)  # still the old code
+    assert mechanic.entry.state is ConfigEntryState.LOADED
+    assert len(sent(aioclient_mock)) == 1 and 'Say "restart"' in sent(aioclient_mock)[0]
+    assert not (await tool(client, "scan"))[1]
+    await hass.data[DOMAIN]._update_self(None)
+    assert len(sent(aioclient_mock)) == 1  # doesn't nag
+
+
+def test_versions_match():
+    import json
+    from pathlib import Path
+
+    from custom_components.ai_mechanic.const import VERSION
+
+    manifest = Path(__file__).parent.parent / "custom_components/ai_mechanic/manifest.json"
+    assert json.loads(manifest.read_text())["version"] == VERSION

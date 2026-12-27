@@ -1,6 +1,10 @@
 """Constants for AI Mechanic."""
 
 DOMAIN = "ai_mechanic"
+VERSION = "0.5.0"
+
+# Raise this when an update really needs a restart. See views.py.
+SHELL_VERSION = 1
 
 CONF_BOT_TOKEN = "bot_token"
 CONF_CHAT_ID = "chat_id"

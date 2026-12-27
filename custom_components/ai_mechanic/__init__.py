@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import partial
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -9,8 +11,9 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
-from .mcp import HeartbeatView, McpView
+from .mcp import async_handle
 from .mechanic import Mechanic
+from .views import HeartbeatView, McpView
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.BUTTON, Platform.SENSOR]
@@ -26,6 +29,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Start AI Mechanic."""
     mechanic = Mechanic(hass, entry)
+    mechanic.handle = partial(async_handle, hass, mechanic)
     await mechanic.async_start()
     hass.data[DOMAIN] = mechanic
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

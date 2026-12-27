@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 import logging
 import re
 import time
 from typing import Any
 
-from aiohttp import ClientError
+from aiohttp import ClientError, web
 
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
@@ -42,6 +42,7 @@ from .const import (
     MAX_LINES,
     TESTED_COMMIT_URL,
 )
+from .hot_reload import async_hot_reload
 from .scanner import IGNORABLE, Problem, async_scan, find_urgent, is_own_update, problem_ignored
 
 _LOGGER = logging.getLogger(__name__)
@@ -85,6 +86,7 @@ class Mechanic:
         """Initialize."""
         self.hass = hass
         self.entry = entry
+        self.handle: Callable[[str, web.Request], Awaitable[web.Response]]
         self.problems: list[Problem] = []
         self.last_scan: datetime | None = None
         self.listeners: list[Callable[[], None]] = []
@@ -436,8 +438,16 @@ class Mechanic:
             return
         first = self._installed is None
         self._installed = version
+        async with self._lock:  # let a running scan finish
+            switched = await async_hot_reload(self.hass, self.entry)
+        # After a reload, the running Mechanic is another one than this.
+        mechanic = self.hass.data.get(DOMAIN, self)
+        if switched:
+            await mechanic.async_tell("⬆️ I updated myself. No restart needed.")
+            return
+        mechanic._installed = version  # noqa: SLF001
         if first:
-            await self.async_tell(
+            await mechanic.async_tell(
                 "⬆️ A new version of AI Mechanic is installed. Home Assistant needs "
                 'a restart to use it. Say "restart" when it suits you.'
             )
