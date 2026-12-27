@@ -115,6 +115,21 @@ TOOLS = [
         "Report something again.",
         {"number": {"type": "integer", "description": "Number from the ignore list"}},
     ),
+    _tool(
+        "device_controls",
+        "Look up a device's maintenance controls, such as calibrate, restart or identify.",
+        {"name": {"type": "string", "description": "Name of the device, or part of it"}},
+        True,
+    ),
+    _tool(
+        "use_control",
+        "Use one maintenance control found with device_controls.",
+        {
+            "summary": {"type": "string", "description": "What it does, in one plain sentence"},
+            "entity_id": {"type": "string"},
+        },
+        optional={"option": {"type": "string", "description": "For a select or switch"}},
+    ),
     _tool("undo", "Undo the last automation change.", {}),
 ]
 
@@ -168,6 +183,12 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
         return "Done. The automation loaded without errors. It can be undone."
     if name == "install_update":
         return await mechanic.async_begin_update(args["entity_id"])
+    if name == "device_controls":
+        return json.dumps(
+            fixes.device_controls(hass, str(args["name"])), default=str, ensure_ascii=False
+        )
+    if name == "use_control":
+        return await fixes.use_control(hass, str(args["entity_id"]), args.get("option"))
     if name == "ignore":
         return await mechanic.async_ignore(str(args["what"]), str(args["text"]))
     if name == "ignored":
@@ -234,7 +255,7 @@ class McpView(_View):
             reply["result"] = {
                 "protocolVersion": wanted if wanted in PROTOCOLS else PROTOCOLS[0],
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "ai-mechanic", "version": "0.2.0"},
+                "serverInfo": {"name": "ai-mechanic", "version": "0.3.0"},
             }
         elif method == "ping":
             reply["result"] = {}

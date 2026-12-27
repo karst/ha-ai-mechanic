@@ -65,6 +65,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - **show me the rest**: see more than the top five
 - **ignore Google Maps batteries**: stop hearing about something
 - **what do you ignore?**: see that list, and turn something back on
+- **calibrate the living room valve**: use a maintenance control the device offers in Home Assistant
 - **undo**: put the last automation change back
 
 ## Safety

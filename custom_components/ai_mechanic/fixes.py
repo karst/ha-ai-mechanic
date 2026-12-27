@@ -11,7 +11,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util.file import write_utf8_file_atomic
 from homeassistant.util.yaml import dump, load_yaml
 
@@ -194,3 +194,100 @@ async def install_update(hass: HomeAssistant, entity_id: str) -> None:
                 "Set up automatic backups in Settings > System > Backups."
             ) from err
     await hass.services.async_call("update", "install", data, blocking=True)
+
+
+# Maintenance controls: only what a device itself marks as configuration or
+# diagnostics, so never everyday controls such as "open garage".
+CONTROL_DOMAINS = {"button", "select", "switch"}
+DESTRUCTIVE = re.compile(
+    r"factory|reset|erase|format|wipe|delete|remove|unpair|forget|leave|clear", re.I
+)
+
+
+def _controls(hass: HomeAssistant, device_id: str) -> list[er.RegistryEntry]:
+    registry = er.async_get(hass)
+    entities = er.async_entries_for_device(registry, device_id)
+    if any(e.domain in PROTECTED_DOMAINS for e in entities):
+        return []
+    found = []
+    for entity in entities:
+        state = hass.states.get(entity.entity_id)
+        names = " ".join(
+            filter(
+                None,
+                (
+                    entity.entity_id,
+                    entity.name,
+                    entity.original_name,
+                    entity.translation_key,
+                    state and state.name,
+                ),
+            )
+        )
+        if (
+            entity.domain in CONTROL_DOMAINS
+            and entity.entity_category is not None
+            and state is not None
+            and state.state != STATE_UNAVAILABLE
+            and not DESTRUCTIVE.search(names)
+            and not PROTECTED.search(names)
+        ):
+            found.append(entity)
+    return found
+
+
+def device_controls(hass: HomeAssistant, name: str) -> list[dict[str, Any]]:
+    """Return devices matching a name, with their maintenance controls."""
+    words = name.lower().split()
+    if not words:
+        raise FixError("Which device?")
+    found = []
+    for device in dr.async_get(hass).devices.values():
+        device_name = device.name_by_user or device.name or ""
+        if not all(w in device_name.lower() for w in words):
+            continue
+        controls = []
+        for entity in _controls(hass, device.id):
+            state = hass.states.get(entity.entity_id)
+            control = {"entity_id": entity.entity_id, "name": state.name}
+            if entity.domain == "select":
+                control["now"] = state.state
+                control["options"] = state.attributes.get("options", [])
+            elif entity.domain == "switch":
+                control["now"] = state.state
+                control["options"] = ["on", "off"]
+            controls.append(control)
+        found.append({"device": device_name, "controls": controls})
+        if len(found) == 5:
+            break
+    return found
+
+
+async def use_control(hass: HomeAssistant, entity_id: str, option: str | None) -> str:
+    """Use one maintenance control."""
+    entity = er.async_get(hass).async_get(entity_id)
+    if (
+        entity is None
+        or not entity.device_id
+        or entity_id not in {e.entity_id for e in _controls(hass, entity.device_id)}
+    ):
+        raise FixError("That isn't a maintenance control that can be used.")
+    state = hass.states.get(entity_id)
+    data = {"entity_id": entity_id}
+    if entity.domain == "button":
+        service = "press"
+    elif entity.domain == "switch":
+        if option not in ("on", "off"):
+            raise FixError("Choose on or off.")
+        service = f"turn_{option}"
+    else:
+        options = state.attributes.get("options", [])
+        if option not in options or DESTRUCTIVE.search(option):
+            raise FixError(f"Choose one of: {', '.join(options)}.")
+        service = "select_option"
+        data["option"] = option
+    await hass.services.async_call(entity.domain, service, data, blocking=True)
+    return (
+        f"Sent to the device: {state.name}. "
+        "Home Assistant can't always see whether the device finished."
+    )

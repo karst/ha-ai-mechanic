@@ -85,7 +85,7 @@ async def rpc(client, method, params=None, key=KEY):
     )
 
 
-async def tool(client, name, **args):
+async def tool(client, name, /, **args):
     result = (await (await rpc(client, "tools/call", {"name": name, "arguments": args})).json())["result"]
     return result["content"][0]["text"], result["isError"]
 
@@ -224,7 +224,7 @@ async def test_mcp_basics(hass, mechanic, hass_client_no_auth):
     init = await (await rpc(client, "initialize", {"protocolVersion": "2025-06-18"})).json()
     assert init["result"]["protocolVersion"] == "2025-06-18"
     names = {t["name"] for t in (await (await rpc(client, "tools/list")).json())["result"]["tools"]}
-    assert "update_automation" in names and len(names) == 12
+    assert "update_automation" in names and len(names) == 14
     assert (await tool(client, "scan"))[0] == "No problems."
     assert (await tool(client, "details", number=4))[1]
     assert (await tool(client, "nope"))[1]
@@ -406,3 +406,48 @@ async def test_bluetooth_is_one_problem(hass, mechanic):
     ]
     await mechanic.async_ignore("integration", "192.168")
     assert mechanic.problems[-1].title == "other_x (b) isn't working."
+
+
+async def test_maintenance_controls(hass, mechanic, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    entry = await _broken(hass, [True])
+    devices, entities = dr.async_get(hass), er.async_get(hass)
+    config = er.EntityCategory.CONFIG
+
+    def add(device_name, domain, name, category=config, **attrs):
+        device = devices.async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={("demo_x", device_name)}, name=device_name
+        )
+        e = entities.async_get_or_create(
+            domain, "demo_x", f"{device_name}{name}", config_entry=entry, device_id=device.id,
+            original_name=name, entity_category=category,
+        )
+        hass.states.async_set(e.entity_id, "off", {"friendly_name": f"{device_name} {name}", **attrs})
+        return e.entity_id
+
+    calibrate = add("Living Room TRV 3", "button", "Calibrate")
+    mode = add("Living Room TRV 3", "select", "Mode", options=["a", "b", "factory reset"])
+    child = add("Living Room TRV 3", "switch", "Valve detection")
+    refused = [
+        add("Living Room TRV 3", "button", "Factory reset"),
+        add("Living Room TRV 3", "button", "Boost", category=None),
+        add("Garage", "button", "Open", category=None),
+        add("Front door", "button", "Calibrate"),
+        "light.nothing",
+    ]
+    add("Front door", "lock", "Lock", category=None)
+    found, _ = await tool(client, "device_controls", name="living trv 3")
+    assert calibrate in found and mode in found and child in found
+    assert not any(r in found for r in refused)
+    press = async_mock_service(hass, "button", "press")
+    select = async_mock_service(hass, "select", "select_option")
+    switch = async_mock_service(hass, "switch", "turn_on")
+    assert not (await tool(client, "use_control", entity_id=calibrate))[1]
+    assert press[0].data == {"entity_id": calibrate}
+    assert not (await tool(client, "use_control", entity_id=mode, option="b"))[1]
+    assert not (await tool(client, "use_control", entity_id=child, option="on"))[1]
+    for option in ("factory reset", "c", None):
+        assert (await tool(client, "use_control", entity_id=mode, option=option))[1]
+    for entity_id in refused:
+        assert (await tool(client, "use_control", entity_id=entity_id))[1], entity_id
+    assert (len(press), len(select), len(switch)) == (1, 1, 1)
