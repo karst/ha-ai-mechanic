@@ -224,7 +224,7 @@ TOOLS = [
             }
         },
     ),
-    _tool("changelog", "What changed in AI Mechanic in recent versions.", {}, True),
+    _tool("changelog", "What changed in AI Mechanic, and which version each side runs.", {}, True),
     _tool("undo", "Undo the last change to an automation or dashboard.", {}),
 ]
 
@@ -336,7 +336,13 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
         await mechanic.async_changed(undo)
         return "The card is on that dashboard. It can be undone."
     if name == "changelog":
-        return _json(CHANGES)
+        return _json(
+            {
+                "home_assistant_side": VERSION,
+                "claude_side": mechanic.claude_version or "unknown, before 0.9.0",
+                "changes": CHANGES,
+            }
+        )
     if name == "ignore":
         return await mechanic.async_ignore(str(args["what"]), str(args["text"]))
     if name == "ignored":
@@ -365,8 +371,12 @@ async def async_handle(
     if not _key_is_right(mechanic, request):
         return web.Response(status=HTTPStatus.UNAUTHORIZED)
     if kind == "heartbeat":
-        await mechanic.async_heartbeat()
-        return web.json_response({"ok": True})
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None  # versions before 0.9.0 send nothing
+        await mechanic.async_heartbeat(body if isinstance(body, dict) else {})
+        return web.json_response({"ok": True, "version": VERSION})
 
     try:
         message = await request.json()

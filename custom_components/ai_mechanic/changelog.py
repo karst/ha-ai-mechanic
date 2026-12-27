@@ -3,6 +3,10 @@
 from .const import VERSION
 
 CHANGES: dict[str, list[str]] = {
+    "0.9.0": [
+        "Home Assistant and my Linux side compare versions, "
+        "and the one that is behind updates right away.",
+    ],
     "0.8.0": [
         "I can look at your dashboards, match their style and improve an existing card.",
         "You can send me photos and screenshots.",

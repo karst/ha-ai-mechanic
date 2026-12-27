@@ -1,7 +1,7 @@
 """Constants for AI Mechanic."""
 
 DOMAIN = "ai_mechanic"
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 
 # Raise this when an update really needs a restart. See views.py.
 SHELL_VERSION = 1
@@ -23,6 +23,7 @@ MAX_MESSAGES_PER_HOUR = 20  # from automations, against mistakes that repeat
 OFFLINE_AFTER = 3600  # seconds before an offline device is a problem
 URGENT_AFTER = 600  # same, for leak, smoke, gas and CO sensors
 CLAUDE_SILENT_AFTER = 1800
+OUT_OF_SYNC_AFTER = 7200
 
 REPOSITORY = "karst/ha-ai-mechanic"
 # GitHub moves this branch to a commit only after its tests pass.

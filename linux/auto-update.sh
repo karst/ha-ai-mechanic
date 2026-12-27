@@ -3,7 +3,7 @@
 set -euo pipefail
 
 main() {
-  local base="$HOME/ai-mechanic" new
+  local base="$HOME/ai-mechanic" new release
   # shellcheck disable=SC1091
   . "$HOME/.config/ai-mechanic/env"
   [ "${AI_MECHANIC_AUTO_UPDATE:-yes}" != "no" ] || return 0
@@ -14,10 +14,15 @@ main() {
   fi
   git -C "$base/source" fetch -q --depth 1 origin stable
   new="$(git -C "$base/source" rev-parse FETCH_HEAD)"
-  [ "$new" != "$(cat "$base/version" 2>/dev/null || true)" ] || return 0
+  release="$(git -C "$base/source" show "$new:custom_components/ai_mechanic/manifest.json" |
+    sed -nE 's/.*"version": *"([^"]+)".*/\1/p')"
+  if [ "$new" = "$(cat "$base/version" 2>/dev/null || true)" ] &&
+    [ "$release" = "$(cat "$base/release" 2>/dev/null || true)" ]; then
+    return 0
+  fi
 
   # Don't cut off a conversation: wait until it has been quiet for 10 minutes.
-  if [ -n "$(find "$HOME/.claude/projects" -path '*ai-mechanic-agent*' -name '*.jsonl' -mmin -10 -print -quit 2>/dev/null)" ]; then
+  if ! bash "$base/quiet.sh"; then
     echo "In use, trying again later."
     return 0
   fi

@@ -44,6 +44,7 @@ from .const import (
     DOMAIN,
     MAX_LINES,
     MAX_MESSAGES_PER_HOUR,
+    OUT_OF_SYNC_AFTER,
     TESTED_COMMIT_URL,
     VERSION,
 )
@@ -80,6 +81,13 @@ def format_list(problems: list[Problem], heading: str) -> str:
     return "\n".join(lines)
 
 
+def parse_version(value: Any) -> tuple[int, ...] | None:
+    """Return a version such as 0.9.0 as numbers."""
+    if isinstance(value, str) and re.fullmatch(r"\d{1,4}(\.\d{1,4}){2}", value):
+        return tuple(int(part) for part in value.split("."))
+    return None
+
+
 def _things(count: int) -> str:
     return "1 thing" if count == 1 else f"{count} things"
 
@@ -104,6 +112,11 @@ class Mechanic:
         self._message_times: deque[float] = deque()
         self._installed: str | None = None
         self._update_failed: str | None = None
+        self._updating_self = False
+        self.claude_version: str | None = None
+        self._pulled_for: str | None = None
+        self._out_of_sync_since: float | None = None
+        self._out_of_sync_told = False
 
     def option(self, key: str, default: Any) -> Any:
         """Return a setting."""
@@ -328,8 +341,8 @@ class Mechanic:
         for message in messages:
             await self.async_tell(message)
 
-    async def async_heartbeat(self) -> None:
-        """Claude's machine says it's alive."""
+    async def async_heartbeat(self, body: dict[str, Any]) -> None:
+        """Claude's machine says it's alive, and which version it has."""
         self._heard_claude = time.monotonic()
         if not self._data["seen_claude"]:
             self._data["seen_claude"] = True
@@ -337,6 +350,55 @@ class Mechanic:
         if self._claude_silent:
             self._claude_silent = False
             await self.async_tell("✅ Claude is back.")
+        await self._compare_versions(body)
+
+    async def _compare_versions(self, body: dict[str, Any]) -> None:
+        """Update right away if Claude's side is ahead.
+
+        The answer to the heartbeat holds our version, so that Claude's side
+        does the same when it is behind. Neither side can tell the other what
+        to install: both only take the tested version from GitHub.
+        """
+        theirs = parse_version(body.get("version"))
+        self.claude_version = body["version"] if theirs else None
+        ours = parse_version(VERSION)
+        if theirs == ours:
+            self._out_of_sync_since = None
+            self._out_of_sync_told = False
+            return
+        we_are_behind = theirs is not None and theirs > ours
+        if we_are_behind and not self.option(CONF_AUTO_UPDATE, True):
+            return
+        if not we_are_behind and body.get("auto_update") is False:
+            return
+        if we_are_behind and self._pulled_for != self.claude_version:
+            self._pulled_for = self.claude_version
+            # Not tied to this entry, because the update reloads it.
+            self.hass.async_create_background_task(
+                self._update_self(dt_util.utcnow()), "ai_mechanic update itself"
+            )
+
+        now = time.monotonic()
+        if self._out_of_sync_since is None:
+            self._out_of_sync_since = now
+        elif (
+            now - self._out_of_sync_since > OUT_OF_SYNC_AFTER
+            and not self._out_of_sync_told
+        ):
+            self._out_of_sync_told = True
+            if not we_are_behind:
+                what = (
+                    "my Linux side is behind. Run this there:\n"
+                    "cd ~/ha-ai-mechanic && git pull && linux/update.sh"
+                )
+            elif self._installed:
+                what = 'Home Assistant still needs a restart. Say "restart".'
+            else:
+                what = (
+                    "Home Assistant is behind. Update AI Mechanic in the "
+                    "Marketplace and restart."
+                )
+            await self.async_tell(f"⚠️ My two halves have different versions: {what}")
 
     # Used by Claude's tools
 
@@ -441,7 +503,16 @@ class Mechanic:
         await self.async_tell(message)
 
     async def _update_self(self, _now: datetime) -> None:
-        """Install the newest tested version of AI Mechanic."""
+        """Install the newest tested version, one attempt at a time."""
+        if self._updating_self:
+            return
+        self._updating_self = True
+        try:
+            await self._install_newest()
+        finally:
+            self._updating_self = False
+
+    async def _install_newest(self) -> None:
         entity = next(
             (s for s in self.hass.states.async_all("update") if is_own_update(s)), None
         )

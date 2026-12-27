@@ -57,6 +57,8 @@ Both sides update themselves once GitHub's tests have passed:
 - **Linux** checks every 15 minutes and waits until you haven't chatted for 10 minutes.
 - **Home Assistant** checks every 30 minutes and switches to the new version without a restart. If that isn't possible, the old version keeps running and you get a message to restart when it suits you.
 
+The two sides also compare versions every 5 minutes, and the one that is behind updates right away. If they still differ after two hours, you get a message with what to do.
+
 This means that anyone who can change this repository can change what runs in your home. If you use this repository as someone else, consider turning it off: under **Configure** in Home Assistant, and with `AI_MECHANIC_AUTO_UPDATE=no` in `~/.config/ai-mechanic/env`.
 
 To update by hand, use the Marketplace, and run this on the Linux machine:

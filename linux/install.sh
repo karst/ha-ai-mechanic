@@ -37,8 +37,9 @@ mkdir -p "$HOME/.config/ai-mechanic" "$HOME/.config/systemd/user" \
 printf 'AI_MECHANIC_URL=%s\nAI_MECHANIC_KEY=%s\nAI_MECHANIC_MODEL=sonnet\n' "$url" "$key" \
   > "$HOME/.config/ai-mechanic/env"
 printf 'TELEGRAM_BOT_TOKEN=%s\n' "$token" > "$HOME/.claude/channels/telegram/.env"
-cp -r "$here/agent" "$here/run.sh" "$here/heartbeat.sh" "$here/auto-update.sh" "$HOME/ai-mechanic/"
+cp -r "$here/agent" "$here/run.sh" "$here/heartbeat.sh" "$here/auto-update.sh" "$here/quiet.sh" "$HOME/ai-mechanic/"
 chmod 700 "$HOME/ai-mechanic/"*.sh
+sed -nE 's/.*"version": *"([^"]+)".*/\1/p' "$here/../custom_components/ai_mechanic/manifest.json" > "$HOME/ai-mechanic/release"
 cp "$here"/systemd/* "$HOME/.config/systemd/user/"
 systemctl --user daemon-reload
 

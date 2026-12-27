@@ -822,3 +822,57 @@ async def test_big_view_is_shortened(hass, boards, hass_client_no_auth):
     await boards["my-phone"].async_save({"views": [{"cards": cards}]})
     text, _ = await tool(client, "read_view", dashboard="my-phone", view=1)
     assert len(text) < 5000 and "T49" in text and "Shortened" in text
+
+
+async def _beat(client, **body):
+    r = await client.post("/api/ai_mechanic/heartbeat", json=body, headers={"Authorization": f"Bearer {KEY}"})
+    assert r.status == 200
+    return (await r.json())["version"]
+
+
+async def test_both_sides_pull_each_other(hass, mechanic, aioclient_mock, hass_client_no_auth):
+    from custom_components.ai_mechanic.const import VERSION
+
+    client = await hass_client_no_auth()
+    with patch.object(type(mechanic), "_install_newest") as install:
+        for same_or_behind in ({"version": VERSION}, {"version": "0.0.1"}, {}, {"version": "9;rm -rf"}, {"version": 9}):
+            assert await _beat(client, **same_or_behind) == VERSION  # tells the other side
+        assert not install.called
+        for _ in range(3):
+            await _beat(client, version="99.0.0")
+            await hass.async_block_till_done(wait_background_tasks=True)
+        assert install.call_count == 1  # right away, but not every 5 minutes
+        await _beat(client, version="99.0.1")
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert install.call_count == 2
+    assert not sent(aioclient_mock)
+
+
+@pytest.mark.parametrize(
+    ("body", "installed", "expected"),
+    [
+        ({"version": "0.0.1"}, None, "linux/update.sh"),
+        ({}, None, "linux/update.sh"),
+        ({"version": "99.0.0"}, None, "Marketplace"),
+        ({"version": "99.0.0"}, "abc", 'Say "restart"'),
+        ({"version": "0.0.1", "auto_update": False}, None, None),
+    ],
+)
+async def test_says_so_once_if_sides_stay_different(hass, mechanic, aioclient_mock, hass_client_no_auth, body, installed, expected):
+    from custom_components.ai_mechanic.const import VERSION
+
+    client = await hass_client_no_auth()
+    mechanic._installed = installed
+    with patch.object(type(mechanic), "_install_newest"):
+        await _beat(client, **body)
+        assert not sent(aioclient_mock)
+        if mechanic._out_of_sync_since is not None:
+            mechanic._out_of_sync_since -= 8000
+        await _beat(client, **body)
+        await _beat(client, **body)
+    texts = sent(aioclient_mock)
+    assert len(texts) == (1 if expected else 0)
+    assert not expected or expected in texts[0]
+    await _beat(client, version=VERSION)
+    assert mechanic._out_of_sync_since is None
+    assert VERSION in (await tool(client, "changelog"))[0]
