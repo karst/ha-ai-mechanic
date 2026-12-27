@@ -1,0 +1,7 @@
+[Unit]
+Description=Update a Docker Compose project if asked for in Telegram
+
+[Service]
+Type=oneshot
+TimeoutStartSec=70min
+ExecStart=%h/ai-mechanic/jobs.sh

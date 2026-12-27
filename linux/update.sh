@@ -3,17 +3,17 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 [ -f "$HOME/.config/ai-mechanic/env" ] || { echo "Run install.sh first."; exit 1; }
-cp -r "$here/agent" "$here/run.sh" "$here/heartbeat.sh" "$here/auto-update.sh" "$here/quiet.sh" "$HOME/ai-mechanic/"
+cp -r "$here/agent" "$here/run.sh" "$here/heartbeat.sh" "$here/auto-update.sh" "$here/quiet.sh" "$here/jobs.sh" "$here/jobs.mjs" "$HOME/ai-mechanic/"
 sed -nE 's/.*"version": *"([^"]+)".*/\1/p' "$here/../custom_components/ai_mechanic/manifest.json" > "$HOME/ai-mechanic/release"
 cp "$here"/systemd/* "$HOME/.config/systemd/user/"
 systemctl --user daemon-reload
-systemctl --user enable --now ai-mechanic-update.timer
+systemctl --user enable --now ai-mechanic-update.timer ai-mechanic-jobs.timer
 systemctl --user try-restart ai-mechanic.service
 echo "✅ Files updated."
 
 # A Claude that was started by hand keeps its old version, and takes the
 # Telegram messages away from the service.
-start="systemctl --user enable --now ai-mechanic.service ai-mechanic-heartbeat.timer ai-mechanic-refresh.timer ai-mechanic-update.timer"
+start="systemctl --user enable --now ai-mechanic.service ai-mechanic-heartbeat.timer ai-mechanic-refresh.timer ai-mechanic-update.timer ai-mechanic-jobs.timer"
 for pid in $(pgrep -u "$(id -u)" -f -- '--channels plugin:telegram' || true); do
   if ! grep -q 'ai-mechanic\.service' "${AI_MECHANIC_PROC:-/proc}/$pid/cgroup" 2>/dev/null; then
     echo "⚠️ Claude is still running in another window, with the old version."

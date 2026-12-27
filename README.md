@@ -48,7 +48,7 @@ cd ha-ai-mechanic/linux
 4. Run `~/ai-mechanic/run.sh` once, accept the questions it asks, and send your bot "scan". When it answers, exit.
 5. Start it for good:
 ```bash
-systemctl --user enable --now ai-mechanic.service ai-mechanic-heartbeat.timer ai-mechanic-refresh.timer ai-mechanic-update.timer
+systemctl --user enable --now ai-mechanic.service ai-mechanic-heartbeat.timer ai-mechanic-refresh.timer ai-mechanic-update.timer ai-mechanic-jobs.timer
 sudo loginctl enable-linger "$USER"
 ```
 
@@ -77,6 +77,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - **tell me when the washing machine is done**: Claude makes an automation once, and Home Assistant messages you from then on without AI
 - **what do you watch for me?**: see those automations, and remove one
 - **are all my containers healthy?**: see what needs attention and what isn't monitored yet
+- **restart jellyfin** or **update 00-infra**: control one container, or update a whole Compose project
 - **add Syncthing to my docker monitor**: Claude edits the right YAML file
 - **make a card with the living room temperature and lights**: see it in the Experiments dashboard first
 - **make it a graph**: change that card
@@ -91,7 +92,9 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 ## Safety
 - Claude gets its own key, which only opens the AI Mechanic tools. It has no Home Assistant login, and can't use the terminal on your Linux machine. The only files it can open without asking are the photos and files you send it in Telegram, and your keys are blocked.
 - Home Assistant enforces the off-limits list, whatever Claude tries. It refuses to change any automation that involves a lock or alarm, so fix those by hand.
-- For the container overview, Home Assistant uses the Docker access that you already gave to Monitor Docker. It only reads, and Claude only gets names, projects, images, state, health, restarts and uptime. Commands, environment variables, labels, mounts and logs are never passed on.
+- For the container overview, Home Assistant uses the Docker access that you already gave to Monitor Docker. Claude only gets names, projects, images, state, health, restarts and uptime. Commands, environment variables, labels, mounts and logs are never passed on.
+- Every start, stop, restart and update of containers needs your tap. Home Assistant can't be stopped. Your Linux user updates Compose projects, and only projects that Docker already knows. There are no free commands. Updates have no automatic way back, so pin the version of images that you don't want to change.
+- Protect your Telegram account with two-step verification: whoever can use it can also tap Allow.
 - YAML edits keep your comments and folders. Home Assistant checks every change, and a file that causes a mistake is put back. Copies of the last 30 versions are in `ai_mechanic_backups`. Claude never sees `secrets.yaml`, and passwords written in other files are hidden. The sections `homeassistant`, `http`, `frontend`, `shell_command` and similar are off limits.
 - An automation change is checked first, and the old version is kept for **undo**. An update only starts after a backup.
 - Only allow yourself in Telegram: anyone on the allowlist can approve fixes.

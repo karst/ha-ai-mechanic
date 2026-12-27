@@ -228,7 +228,7 @@ async def test_mcp_basics(hass, mechanic, hass_client_no_auth):
     init = await (await rpc(client, "initialize", {"protocolVersion": "2025-06-18"})).json()
     assert init["result"]["protocolVersion"] == "2025-06-18"
     names = {t["name"] for t in (await (await rpc(client, "tools/list")).json())["result"]["tools"]}
-    assert "update_automation" in names and len(names) == 34
+    assert "update_automation" in names and len(names) == 36
     assert (await tool(client, "scan"))[0] == "No problems."
     assert (await tool(client, "details", number=4))[1]
     assert (await tool(client, "nope"))[1]
@@ -1150,3 +1150,144 @@ def test_containers_code_only_reads():
     assert code.count("session.get(") == 2
     assert not any(f"session.{m}" in code for m in ("post", "put", "delete", "request", "ws_connect"))
     assert "_LOGGER" not in code
+
+
+@pytest.fixture
+async def control(hass, config, socket_enabled):
+    """A stand-in for Docker whose containers can be controlled."""
+    from aiohttp import web
+
+    from custom_components.ai_mechanic import container_control
+
+    boxes = {
+        n: {"name": name, "image": image, "project": project, "state": state}
+        for n, (name, image, project, state) in enumerate(
+            [
+                ("homeassistant", "ghcr.io/home-assistant/home-assistant:stable", "10-home", "running"),
+                ("ha2", "linuxserver/homeassistant", "10-home", "running"),
+                ("matter-server", "ghcr.io/home-assistant-libs/python-matter-server:stable", "20-more", "running"),
+                ("cloudflared", "cloudflare/cloudflared:latest", "00-infra", "running"),
+                ("jellyfin", "jellyfin/jellyfin", "00-infra", "exited"),
+                ("docker-socket-proxy", "tecnativa/docker-socket-proxy", "20-more", "running"),
+            ],
+            1,
+        )
+    }
+    calls = []
+
+    async def everything(request):
+        parts = request.path.split("/")
+        if request.path == "/containers/json":
+            return web.json_response([
+                {"Id": f"{n:064x}", "Names": [f"/{b['name']}"], "Image": b["image"], "State": b["state"],
+                 "Labels": {"com.docker.compose.project": b["project"]}}
+                for n, b in boxes.items()
+            ])
+        box = boxes[int(parts[2], 16)]
+        if request.method == "POST":
+            calls.append((box["name"], parts[3]))
+            box["state"] = "exited" if parts[3] == "stop" else "running"
+            return web.Response(status=204)
+        return web.json_response({"State": {"Status": box["state"]}, "Config": {"Env": ["SECRET"]}})
+
+    app = web.Application()
+    app.router.add_route("*", "/{tail:.*}", everything)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    (config / FILE).write_text(f"monitor_docker:\n  - url: tcp://127.0.0.1:{port}\n")
+    with patch.object(container_control, "SETTLE", 0):
+        yield calls
+    await runner.cleanup()
+
+
+async def test_control_containers(hass, control, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    for name, action, result in (
+        ("cloudflared", "stop", "exited"), ("cloudflared", "start", "running"),
+        ("jellyfin", "start", "running"), ("matter-server", "restart", "running"),
+    ):
+        text, failed = await tool(client, "control_container", name=name, action=action)
+        assert not failed and f"{name} is now {result}" in text and "SECRET" not in text, text
+    assert len(control) == 4
+    for name, action in (
+        ("homeassistant", "stop"), ("homeassistant", "restart"), ("ha2", "stop"), ("docker-socket-proxy", "stop"),
+        ("jelly", "stop"), ("", "stop"), ("../x", "stop"), ("jellyfin", "kill"), ("jellyfin", "stop?x=1"), ("jellyfin", "remove"),
+    ):
+        assert (await tool(client, "control_container", name=name, action=action))[1], (name, action)
+    assert len(control) == 4
+
+
+async def _worker(client, key=KEY, **body):
+    r = await client.post("/api/ai_mechanic/heartbeat", json={"worker": True, **body}, headers={"Authorization": f"Bearer {key}"})
+    return await r.json() if r.status == 200 else r.status
+
+
+async def test_update_project(hass, mechanic, control, aioclient_mock, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    assert (await tool(client, "update_project", project="00-infra"))[1]  # no worker yet
+    assert await _worker(client, key="wrong") == 401
+    assert await _worker(client) == {"ok": True}
+    assert mechanic._last_beat is None  # says nothing about Claude itself
+    text, failed = await tool(client, "update_project", project="nope; rm -rf /")
+    assert failed and "00-infra, 10-home, 20-more" in text
+    assert not (await tool(client, "update_project", project="00-infra"))[1]
+    assert (await tool(client, "update_project", project="20-more"))[1]  # one at a time
+    job = (await _worker(client))["job"]
+    assert job["project"] == "00-infra" and set(job) == {"id", "project"}
+    assert await _worker(client) == {"ok": True}  # handed out once
+    await _worker(client, result={"id": "other", "ok": True})
+    # Home Assistant restarts in between
+    await hass.config_entries.async_reload(mechanic.entry.entry_id)
+    await _worker(client, result={"id": job["id"], "ok": True, "changed": ["cloudflared", "bad name SECRET", 5]})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert sent(aioclient_mock) == [
+        "✅ 00-infra is updated. Renewed: cloudflared.\n⚠️ Needs attention: jellyfin (exited)."
+    ]
+    await _worker(client, result={"id": job["id"], "ok": True})
+    assert len(sent(aioclient_mock)) == 1
+    # A failure only gives a known reason
+    for reason, words in (("rate_limit", "Docker Hub"), ("SECRET", "Run it on the server"), (["x"], "Run it")):
+        await tool(client, "update_project", project="20-more")
+        job = (await _worker(client))["job"]
+        with patch("custom_components.ai_mechanic.container_control.REASONS", {**REASONS()}):
+            await _worker(client, result={"id": job["id"], "ok": False, "reason": reason if isinstance(reason, str) else "x"})
+            await hass.async_block_till_done(wait_background_tasks=True)
+        text = sent(aioclient_mock)[-1]
+        assert text.startswith("❌ 20-more") and words in text and "SECRET" not in text
+
+
+def REASONS():
+    from custom_components.ai_mechanic.container_control import REASONS as reasons
+
+    return reasons
+
+
+async def test_update_project_with_home_assistant_needs_backup(hass, mechanic, control, aioclient_mock, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    await _worker(client)
+    await tool(client, "update_project", project="10-home")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert "no backup" in sent(aioclient_mock)[-1]
+    assert await _worker(client) == {"ok": True}
+    backup = async_mock_service(hass, "backup", "create_automatic")
+    assert "backup first" in (await tool(client, "update_project", project="10-home"))[0]
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(backup) == 1 and (await _worker(client))["job"]["project"] == "10-home"
+
+
+async def test_forgotten_jobs_are_reported(hass, mechanic, control, aioclient_mock, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    for pick_up, words in ((False, "didn't respond"), (True, "never heard")):
+        await _worker(client)
+        await tool(client, "update_project", project="00-infra")
+        if pick_up:
+            await _worker(client)
+        await mechanic._watch(None)
+        mechanic.stored["job"]["at"] -= 4000
+        await mechanic._watch(None)
+        await mechanic._watch(None)
+        assert words in sent(aioclient_mock)[-1]
+    assert len(sent(aioclient_mock)) == 2

@@ -18,7 +18,7 @@ import voluptuous as vol
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from . import containers, dashboards, fixes, yaml_files
+from . import container_control, containers, dashboards, fixes, yaml_files
 from .changelog import CHANGES
 from .const import CONF_KEY, MAX_LINES, VERSION
 from .mechanic import Mechanic
@@ -166,6 +166,20 @@ TOOLS = [
         "image, and whether Monitor Docker watches them. Read-only.",
         {},
         True,
+    ),
+    _tool(
+        "control_container",
+        "Start, stop or restart one Docker container. Home Assistant can't be stopped.",
+        {
+            "action": {"type": "string", "enum": list(container_control.ACTIONS)},
+            "name": {"type": "string", "description": "Exact name from list_containers"},
+        },
+    ),
+    _tool(
+        "update_project",
+        "Update all containers of one existing Docker Compose project to the newest "
+        "version of their images. Reports by itself when it's done.",
+        {"project": {"type": "string", "description": "Exact project from list_containers"}},
     ),
     _tool(
         "list_yaml",
@@ -389,6 +403,12 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
         return "Removed."
     if name == "list_containers":
         return _json(await containers.async_overview(hass))
+    if name == "control_container":
+        return await container_control.async_control(
+            hass, str(args["name"]), str(args["action"])
+        )
+    if name == "update_project":
+        return await mechanic.jobs.async_start_update(str(args["project"]))
     if name in ("list_yaml", "read_yaml"):
         root = Path(hass.config.config_dir).resolve()
         if name == "list_yaml":
@@ -496,9 +516,11 @@ async def async_handle(
             body = await request.json()
         except ValueError:
             body = None  # versions before 0.9.0 send nothing
-        update_now = await mechanic.async_heartbeat(
-            body if isinstance(body, dict) else {}
-        )
+        if not isinstance(body, dict):
+            body = {}
+        if body.get("worker") is True:  # looks for jobs, says nothing about Claude
+            return web.json_response(await mechanic.jobs.async_worker(body))
+        update_now = await mechanic.async_heartbeat(body)
         return web.json_response(
             {"ok": True, "version": VERSION, "update_now": update_now}
         )

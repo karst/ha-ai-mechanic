@@ -44,7 +44,9 @@
       "mcp__mechanic__create_automation",
       "mcp__mechanic__remove_automation",
       "mcp__mechanic__edit_yaml",
-      "mcp__mechanic__create_yaml"
+      "mcp__mechanic__create_yaml",
+      "mcp__mechanic__control_container",
+      "mcp__mechanic__update_project"
     ],
     "deny": [
       "Bash",

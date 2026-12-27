@@ -48,6 +48,7 @@ from .const import (
     TESTED_COMMIT_URL,
     VERSION,
 )
+from .container_control import ComposeJobs
 from .hot_reload import async_hot_reload
 from .requests import add_request
 from .scanner import IGNORABLE, Problem, async_scan, find_urgent, is_own_update, problem_ignored
@@ -88,7 +89,7 @@ NOT_IN_BACKGROUND = (
     "type /exit there, and then run on the Linux machine: "
     "cd ~/ha-ai-mechanic && git pull && linux/update.sh && "
     "systemctl --user enable --now ai-mechanic.service ai-mechanic-heartbeat.timer "
-    "ai-mechanic-refresh.timer ai-mechanic-update.timer"
+    "ai-mechanic-refresh.timer ai-mechanic-update.timer ai-mechanic-jobs.timer"
 )
 
 
@@ -112,6 +113,7 @@ class Mechanic:
         self.entry = entry
         self.handle: Callable[[str, web.Request], Awaitable[web.Response]]
         self.experiments = dashboards.Experiments(hass)
+        self.jobs = ComposeJobs(self)
         self.problems: list[Problem] = []
         self.last_scan: datetime | None = None
         self.listeners: list[Callable[[], None]] = []
@@ -148,6 +150,7 @@ class Mechanic:
             "restarting": False,
             "requests": [],
             "claude_version": None,
+            "job": None,
             **(stored or {}),
         }
         # Someone who has just installed this doesn't need the history.
@@ -188,6 +191,15 @@ class Mechanic:
                         EVENT_HOMEASSISTANT_STARTED, self._check_update_later
                     )
                 )
+
+    @property
+    def stored(self) -> dict[str, Any]:
+        """Return what is remembered. Call async_save after a change."""
+        return self._data
+
+    async def async_save(self) -> None:
+        """Save what is remembered."""
+        await self._save()
 
     async def _save(self) -> None:
         await self._store.async_save(self._data)
@@ -353,6 +365,8 @@ class Mechanic:
                 )
             if messages:
                 await self._save()
+        if late := await self.jobs.async_check_late():
+            messages.append(late)
         for message in messages:
             await self.async_tell(message)
 
