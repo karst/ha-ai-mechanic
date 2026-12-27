@@ -22,7 +22,8 @@
       "mcp__mechanic__install_update",
       "mcp__mechanic__undo",
       "mcp__mechanic__ignore",
-      "mcp__mechanic__use_control"
+      "mcp__mechanic__use_control",
+      "mcp__mechanic__restart_home_assistant"
     ],
     "deny": [
       "Bash",

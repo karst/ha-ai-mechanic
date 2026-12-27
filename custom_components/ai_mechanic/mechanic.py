@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Callable
 from datetime import datetime, timedelta
 import logging
+import re
 import time
 from typing import Any
 
@@ -14,6 +15,7 @@ from aiohttp import ClientError
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, STATE_OFF
+from homeassistant.config import async_check_ha_config_file
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import (
@@ -28,6 +30,7 @@ from . import fixes
 from .const import (
     CLAUDE_SILENT_AFTER,
     CONF_AUTO_FIX,
+    CONF_AUTO_UPDATE,
     CONF_BATTERY,
     CONF_BOT_TOKEN,
     CONF_CHAT_ID,
@@ -37,8 +40,9 @@ from .const import (
     DEFAULT_SCAN_TIME,
     DOMAIN,
     MAX_LINES,
+    TESTED_COMMIT_URL,
 )
-from .scanner import IGNORABLE, Problem, async_scan, find_urgent, problem_ignored
+from .scanner import IGNORABLE, Problem, async_scan, find_urgent, is_own_update, problem_ignored
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -89,6 +93,8 @@ class Mechanic:
         self._lock = asyncio.Lock()
         self._heard_claude = time.monotonic()
         self._claude_silent = False
+        self._installed: str | None = None
+        self._update_failed: str | None = None
 
     def option(self, key: str, default: Any) -> Any:
         """Return a setting."""
@@ -103,6 +109,7 @@ class Mechanic:
             "undo": None,
             "updating": None,
             "ignored": [],
+            "restarting": False,
             **(await self._store.async_load() or {}),
         }
         if self.option(CONF_DAILY, True):
@@ -115,6 +122,18 @@ class Mechanic:
         self.entry.async_on_unload(
             async_track_time_interval(self.hass, self._watch, timedelta(minutes=5))
         )
+        if self.option(CONF_AUTO_UPDATE, True):
+            self.entry.async_on_unload(
+                async_track_time_interval(
+                    self.hass, self._update_self, timedelta(minutes=30)
+                )
+            )
+        if self._data["restarting"] and not self.hass.is_running:
+            self.entry.async_on_unload(
+                self.hass.bus.async_listen_once(
+                    EVENT_HOMEASSISTANT_STARTED, self._back
+                )
+            )
         if self._data["updating"]:
             if self.hass.is_running:
                 self._check_update_later()
@@ -369,6 +388,81 @@ class Mechanic:
         self._data["updating"] = None
         await self._save()
         await self.async_tell(message)
+
+    async def _update_self(self, _now: datetime) -> None:
+        """Install the newest tested version of AI Mechanic."""
+        entity = next(
+            (s for s in self.hass.states.async_all("update") if is_own_update(s)), None
+        )
+        if (
+            not self.hass.is_running
+            or self._data["updating"]
+            or entity is None
+            or entity.state == "unavailable"
+        ):
+            return
+        try:
+            async with asyncio.timeout(20):
+                response = await async_get_clientsession(self.hass).get(
+                    TESTED_COMMIT_URL,
+                    headers={"Accept": "application/vnd.github.sha"},
+                )
+                commit = (await response.text()).strip()
+        except (ClientError, TimeoutError):
+            return
+        if response.status != 200 or not re.fullmatch(r"[0-9a-f]{40}", commit):
+            return
+        version = commit[:7]
+        if version in (
+            str(entity.attributes.get("installed_version"))[:7],
+            self._installed,
+        ):
+            return
+        try:
+            await self.hass.services.async_call(
+                "update",
+                "install",
+                {"entity_id": entity.entity_id, "version": version},
+                blocking=True,
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("AI Mechanic couldn't update itself: %s", err)
+            if self._update_failed != version:
+                self._update_failed = version
+                await self.async_tell(
+                    "⚠️ AI Mechanic couldn't update itself. I'll keep trying. "
+                    "You can also update it in the Marketplace."
+                )
+            return
+        first = self._installed is None
+        self._installed = version
+        if first:
+            await self.async_tell(
+                "⬆️ A new version of AI Mechanic is installed. Home Assistant needs "
+                'a restart to use it. Say "restart" when it suits you.'
+            )
+
+    async def async_restart(self) -> str:
+        """Restart Home Assistant if its configuration is valid."""
+        if self._data["updating"]:
+            raise fixes.FixError("An update is still running. Try again when it's done.")
+        if errors := await async_check_ha_config_file(self.hass):
+            raise fixes.FixError(
+                f"Not restarted, because the configuration has a mistake: {errors}"
+            )
+        self._data["restarting"] = True
+        await self._save()
+
+        async def _restart(_now: datetime) -> None:
+            await self.hass.services.async_call("homeassistant", "restart")
+
+        async_call_later(self.hass, 5, _restart)  # so this answer still arrives
+        return "Restarting now. Home Assistant sends a message when it's back."
+
+    async def _back(self, _event: Any) -> None:
+        self._data["restarting"] = False
+        await self._save()
+        await self.async_tell("✅ Home Assistant is running again.")
 
     @callback
     def _check_update_later(self, _event: Any = None) -> None:

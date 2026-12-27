@@ -1,0 +1,6 @@
+[Unit]
+Description=Update AI Mechanic to the newest tested version
+
+[Service]
+Type=oneshot
+ExecStart=%h/ai-mechanic/auto-update.sh

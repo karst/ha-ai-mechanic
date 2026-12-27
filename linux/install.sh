@@ -6,7 +6,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 
 [ "$(id -u)" -ne 0 ] || { echo "Run this as your normal user, not as root."; exit 1; }
 missing=()
-for tool in claude bun tmux curl systemctl; do
+for tool in claude bun tmux curl git systemctl; do
   command -v "$tool" >/dev/null || missing+=("$tool")
 done
 if [ ${#missing[@]} -gt 0 ]; then
@@ -37,8 +37,8 @@ mkdir -p "$HOME/.config/ai-mechanic" "$HOME/.config/systemd/user" \
 printf 'AI_MECHANIC_URL=%s\nAI_MECHANIC_KEY=%s\nAI_MECHANIC_MODEL=sonnet\n' "$url" "$key" \
   > "$HOME/.config/ai-mechanic/env"
 printf 'TELEGRAM_BOT_TOKEN=%s\n' "$token" > "$HOME/.claude/channels/telegram/.env"
-cp -r "$here/agent" "$here/run.sh" "$here/heartbeat.sh" "$HOME/ai-mechanic/"
-chmod 700 "$HOME/ai-mechanic/run.sh" "$HOME/ai-mechanic/heartbeat.sh"
+cp -r "$here/agent" "$here/run.sh" "$here/heartbeat.sh" "$here/auto-update.sh" "$HOME/ai-mechanic/"
+chmod 700 "$HOME/ai-mechanic/"*.sh
 cp "$here"/systemd/* "$HOME/.config/systemd/user/"
 systemctl --user daemon-reload
 

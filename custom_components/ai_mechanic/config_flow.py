@@ -26,6 +26,7 @@ from homeassistant.helpers.selector import (
 
 from .const import (
     CONF_AUTO_FIX,
+    CONF_AUTO_UPDATE,
     CONF_BATTERY,
     CONF_BOT_TOKEN,
     CONF_CHAT_ID,
@@ -128,6 +129,9 @@ class MechanicOptionsFlow(OptionsFlow):
                     ),
                     vol.Required(
                         CONF_AUTO_FIX, default=current.get(CONF_AUTO_FIX, True)
+                    ): BooleanSelector(),
+                    vol.Required(
+                        CONF_AUTO_UPDATE, default=current.get(CONF_AUTO_UPDATE, True)
                     ): BooleanSelector(),
                 }
             ),

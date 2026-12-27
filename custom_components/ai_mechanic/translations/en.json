@@ -24,7 +24,8 @@
           "daily_scan": "Scan every day",
           "scan_time": "Time of the daily scan",
           "battery_threshold": "Report batteries at or below",
-          "auto_fix": "Reload stuck integrations without asking"
+          "auto_fix": "Reload stuck integrations without asking",
+          "auto_update": "Install tested AI Mechanic updates by itself"
         }
       }
     }

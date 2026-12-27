@@ -48,12 +48,18 @@ cd ha-ai-mechanic/linux
 4. Run `~/ai-mechanic/run.sh` once, accept the questions it asks, and send your bot "scan". When it answers, exit.
 5. Start it for good:
 ```bash
-systemctl --user enable --now ai-mechanic.service ai-mechanic-heartbeat.timer ai-mechanic-refresh.timer
+systemctl --user enable --now ai-mechanic.service ai-mechanic-heartbeat.timer ai-mechanic-refresh.timer ai-mechanic-update.timer
 sudo loginctl enable-linger "$USER"
 ```
 
 ### Update
-Update AI Mechanic in the Home Assistant Marketplace and restart. Then, on the Linux machine:
+Both sides update themselves once GitHub's tests have passed:
+- **Linux** checks every 15 minutes and waits until you haven't chatted for 10 minutes.
+- **Home Assistant** checks every 30 minutes, then asks you in Telegram to restart when it suits you.
+
+This means that anyone who can change this repository can change what runs in your home. If you use this repository as someone else, consider turning it off: under **Configure** in Home Assistant, and with `AI_MECHANIC_AUTO_UPDATE=no` in `~/.config/ai-mechanic/env`.
+
+To update by hand, use the Marketplace, and run this on the Linux machine:
 ```bash
 cd ~/ha-ai-mechanic && git pull && linux/update.sh
 ```
@@ -66,6 +72,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - **ignore Google Maps batteries**: stop hearing about something
 - **what do you ignore?**: see that list, and turn something back on
 - **calibrate the living room valve**: use a maintenance control the device offers in Home Assistant
+- **restart**: restart Home Assistant after a check
 - **undo**: put the last automation change back
 
 ## Safety

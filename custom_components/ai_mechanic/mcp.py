@@ -130,6 +130,11 @@ TOOLS = [
         },
         optional={"option": {"type": "string", "description": "For a select or switch"}},
     ),
+    _tool(
+        "restart_home_assistant",
+        "Check the configuration and restart Home Assistant. Takes a minute or two.",
+        {},
+    ),
     _tool("undo", "Undo the last automation change.", {}),
 ]
 
@@ -189,6 +194,8 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
         )
     if name == "use_control":
         return await fixes.use_control(hass, str(args["entity_id"]), args.get("option"))
+    if name == "restart_home_assistant":
+        return await mechanic.async_restart()
     if name == "ignore":
         return await mechanic.async_ignore(str(args["what"]), str(args["text"]))
     if name == "ignored":
@@ -255,7 +262,7 @@ class McpView(_View):
             reply["result"] = {
                 "protocolVersion": wanted if wanted in PROTOCOLS else PROTOCOLS[0],
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "ai-mechanic", "version": "0.3.0"},
+                "serverInfo": {"name": "ai-mechanic", "version": "0.4.0"},
             }
         elif method == "ping":
             reply["result"] = {}

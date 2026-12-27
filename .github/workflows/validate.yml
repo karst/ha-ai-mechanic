@@ -14,3 +14,30 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: |
+          pip install -q pytest-homeassistant-custom-component
+          constraints="$(python -c 'import homeassistant, os; print(os.path.dirname(homeassistant.__file__))')/package_constraints.txt"
+          pip install -q $(grep -iE '^(habluetooth|bluetooth|bleak|dbus)' "$constraints")
+          python -m pytest -q
+          for script in linux/*.sh; do bash -n "$script"; done
+          python -m json.tool linux/agent/.claude/settings.json > /dev/null
+          python -m json.tool linux/agent/.mcp.json > /dev/null
+  # Homes update themselves from this branch, so it only moves after the tests.
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [hassfest, tests]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git push origin HEAD:refs/heads/stable

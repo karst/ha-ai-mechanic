@@ -224,7 +224,7 @@ async def test_mcp_basics(hass, mechanic, hass_client_no_auth):
     init = await (await rpc(client, "initialize", {"protocolVersion": "2025-06-18"})).json()
     assert init["result"]["protocolVersion"] == "2025-06-18"
     names = {t["name"] for t in (await (await rpc(client, "tools/list")).json())["result"]["tools"]}
-    assert "update_automation" in names and len(names) == 14
+    assert "update_automation" in names and len(names) == 15
     assert (await tool(client, "scan"))[0] == "No problems."
     assert (await tool(client, "details", number=4))[1]
     assert (await tool(client, "nope"))[1]
@@ -337,7 +337,7 @@ async def test_setup_flow_and_options(hass, aioclient_mock):
     options = await hass.config_entries.options.async_init(entry.entry_id)
     await hass.config_entries.options.async_configure(
         options["flow_id"],
-        {"daily_scan": False, "scan_time": "10:00:00", "battery_threshold": 20, "auto_fix": False},
+        {"daily_scan": False, "scan_time": "10:00:00", "battery_threshold": 20, "auto_fix": False, "auto_update": False},
     )
     await hass.async_block_till_done()
     assert entry.options["battery_threshold"] == 20 and entry.state is ConfigEntryState.LOADED
@@ -451,3 +451,54 @@ async def test_maintenance_controls(hass, mechanic, hass_client_no_auth):
     for entity_id in refused:
         assert (await tool(client, "use_control", entity_id=entity_id))[1], entity_id
     assert (len(press), len(select), len(switch)) == (1, 1, 1)
+
+
+COMMIT = "a" * 40
+URL = "https://api.github.com/repos/karst/ha-ai-mechanic/commits/stable"
+
+
+async def test_updates_itself_then_asks(hass, mechanic, aioclient_mock):
+    install = async_mock_service(hass, "update", "install")
+    aioclient_mock.get(URL, text=COMMIT)
+    await mechanic._update_self(None)
+    assert not install  # not installed through the Marketplace
+    repo = "https://github.com/karst/ha-ai-mechanic"
+    hass.states.async_set("update.mech", "on", {"release_url": repo, "installed_version": "bbbbbbb"})
+    assert await mechanic.async_scan_now() == []  # not reported as a normal update
+    await mechanic._update_self(None)
+    await mechanic._update_self(None)
+    assert [c.data for c in install] == [{"entity_id": "update.mech", "version": "aaaaaaa"}]
+    assert len(sent(aioclient_mock)) == 1 and 'Say "restart"' in sent(aioclient_mock)[0]
+
+
+async def test_no_update_when_current_or_github_fails(hass, mechanic, aioclient_mock):
+    install = async_mock_service(hass, "update", "install")
+    repo = "https://github.com/karst/ha-ai-mechanic"
+    hass.states.async_set("update.mech", "off", {"release_url": repo, "installed_version": "aaaaaaa"})
+    hass.states.async_set("update.copy", "on", {"release_url": repo + "-evil", "installed_version": "b"})
+    aioclient_mock.get(URL, text=COMMIT)
+    await mechanic._update_self(None)
+    hass.states.async_set("update.mech", "on", {"release_url": repo, "installed_version": "bbbbbbb"})
+    for reply in ({"status": 404, "text": COMMIT}, {"text": "<html>"}, {"exc": TimeoutError()}):
+        aioclient_mock.clear_requests()
+        aioclient_mock.get(URL, **reply)
+        await mechanic._update_self(None)
+    assert not install
+
+
+async def test_restart(hass, mechanic, aioclient_mock, freezer, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    restart = async_mock_service(hass, "homeassistant", "restart")
+    check = "custom_components.ai_mechanic.mechanic.async_check_ha_config_file"
+    with patch(check, return_value="bad yaml"):
+        text, failed = await tool(client, "restart_home_assistant")
+    assert failed and "bad yaml" in text
+    with patch(check, return_value=None):
+        assert not (await tool(client, "restart_home_assistant"))[1]
+    assert not restart
+    freezer.tick(6)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(restart) == 1
+    await mechanic._back(None)
+    assert sent(aioclient_mock)[-1] == "✅ Home Assistant is running again."

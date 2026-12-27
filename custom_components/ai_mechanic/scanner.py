@@ -24,6 +24,7 @@ from .const import (
     DOMAIN,
     OFFLINE_AFTER,
     PROTECTED_DOMAINS,
+    REPOSITORY,
     SAFETY_CLASSES,
     URGENT_AFTER,
 )
@@ -436,6 +437,12 @@ def _batteries(hass: HomeAssistant, threshold: int) -> list[Problem]:
     return list(found.values())
 
 
+def is_own_update(state: State) -> bool:
+    """Return whether this is the Marketplace's update for AI Mechanic."""
+    url = str(state.attributes.get("release_url") or "")
+    return f"{url}/".startswith(f"https://github.com/{REPOSITORY}/")
+
+
 def _updates(hass: HomeAssistant, rules: Rules) -> list[Problem]:
     waiting = {
         s.entity_id: {
@@ -445,6 +452,7 @@ def _updates(hass: HomeAssistant, rules: Rules) -> list[Problem]:
         }
         for s in hass.states.async_all("update")
         if s.state == STATE_ON
+        and not is_own_update(s)  # updates itself
         and not is_ignored(
             rules, "update", f"{s.attributes.get('title') or ''} {s.name}"
         )
@@ -476,7 +484,7 @@ async def _repairs(hass: HomeAssistant) -> list[Problem]:
     issues = [
         i
         for i in ir.async_get(hass).issues.values()
-        if i.active and not i.dismissed_version and i.domain != DOMAIN
+        if i.active and not i.dismissed_version and DOMAIN not in (i.domain, i.issue_domain)
     ]
     if not issues:
         return []
