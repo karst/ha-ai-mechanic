@@ -17,6 +17,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
     translation,
 )
+from homeassistant.loader import IntegrationNotFound, async_get_integration
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -38,6 +39,42 @@ BROKEN_STATES = {
 RELOADABLE = {ConfigEntryState.SETUP_ERROR, ConfigEntryState.SETUP_RETRY}
 # These say nothing about whether a device is reachable.
 PASSIVE_DOMAINS = {"button", "event", "scene", "update"}
+
+
+type Rules = list[dict[str, str]]
+
+# What the user can ignore, and which kinds of problem that covers.
+IGNORABLE = {
+    "battery": {"battery"},
+    "integration": {"integration", "sign_in"},
+    "device_offline": {"device_offline", "devices_offline"},
+    "automation": {
+        "automation_invalid",
+        "automation_missing_entity",
+        "automation_failed",
+    },
+    "update": {"updates"},
+    "repair": {"repair"},
+    "log_errors": {"log_errors"},
+}
+# Batteries of phones and people, not of things in the house.
+PHONE_PLATFORMS = {"mobile_app", "google_maps", "icloud", "life360", "owntracks"}
+
+
+def is_ignored(rules: Rules, what: str, name: str) -> bool:
+    """Return whether the user doesn't want to hear about this."""
+    return any(
+        r["what"] in (what, "any") and r["text"].lower() in name.lower()
+        for r in rules
+    )
+
+
+def problem_ignored(rules: Rules, kind: str, title: str) -> bool:
+    """Return whether a whole problem is ignored. Safety sensors never are."""
+    return any(
+        kind in kinds and is_ignored(rules, what, title)
+        for what, kinds in IGNORABLE.items()
+    )
 
 
 @dataclass
@@ -108,24 +145,33 @@ def find_urgent(hass: HomeAssistant) -> list[Problem]:
     return found
 
 
-def _integrations(hass: HomeAssistant) -> list[Problem]:
+async def _integrations(hass: HomeAssistant, rules: Rules) -> list[Problem]:
+    """Find connections that don't work, as one problem per integration."""
     reauth = {
         flow["context"].get("entry_id")
         for flow in hass.config_entries.flow.async_progress()
         if flow["context"].get("source") == SOURCE_REAUTH
     }
     found = []
+    broken: dict[str, list[ConfigEntry]] = defaultdict(list)
+    names: dict[str, str] = {}
+    needs_bluetooth: set[str] = set()
     for entry in hass.config_entries.async_entries(
         include_ignore=False, include_disabled=False
     ):
         if entry.domain == DOMAIN:
             continue
-        details = {
-            "entry_id": entry.entry_id,
-            "integration": entry.domain,
-            "state": entry.state.value,
-            "reason": entry.reason,
-        }
+        if entry.entry_id not in reauth and entry.state not in BROKEN_STATES:
+            continue
+        if entry.domain not in names:
+            names[entry.domain] = entry.domain
+            try:
+                integration = await async_get_integration(hass, entry.domain)
+                names[entry.domain] = integration.name
+                if "bluetooth_adapters" in integration.dependencies:
+                    needs_bluetooth.add(entry.domain)
+            except IntegrationNotFound:
+                pass
         if entry.entry_id in reauth:
             found.append(
                 Problem(
@@ -133,26 +179,83 @@ def _integrations(hass: HomeAssistant) -> list[Problem]:
                     "sign_in",
                     HIGH,
                     "🔑",
-                    f"{entry.title} needs you to sign in again.",
-                    details,
+                    f"{_connection_name(entry, names)} needs you to sign in again.",
+                    {"integrations": [entry.domain]},
                 )
             )
-        elif entry.state in BROKEN_STATES:
-            can_reload = entry.state in RELOADABLE and not entry_is_protected(
-                hass, entry
+        elif not is_ignored(
+            rules, "integration", f"{names[entry.domain]} {entry.title}"
+        ):
+            broken[entry.domain].append(entry)
+
+    # A broken Bluetooth adapter can take many devices down with it.
+    if adapters := broken.pop("bluetooth", None):
+        others = [e for d in needs_bluetooth for e in broken.pop(d, [])]
+        title = f"Bluetooth adapter {adapters[0].title} isn't working."
+        if others:
+            count = len({e.title for e in others})
+            title = title[:-1] + (
+                f", and neither {'is' if count == 1 else 'are'} {count} "
+                f"Bluetooth device{'' if count == 1 else 's'}."
             )
-            found.append(
-                Problem(
-                    f"entry:{entry.entry_id}",
-                    "integration",
-                    HIGH,
-                    "🔧",
-                    f"{entry.title} isn't working.",
-                    details,
-                    fix="reload_integration" if can_reload else None,
-                )
-            )
+        found.append(_broken_problem(hass, "bluetooth", title, adapters + others, names))
+    for domain, entries in broken.items():
+        title = (
+            f"{_connection_name(entries[0], names)} isn't working."
+            if len(entries) == 1
+            else f"{names[domain]}: {len(entries)} connections aren't working."
+        )
+        found.append(_broken_problem(hass, f"entries:{domain}", title, entries, names))
     return found
+
+
+def _connection_name(entry: ConfigEntry, names: dict[str, str]) -> str:
+    name = names[entry.domain]
+    if name.lower() in entry.title.lower():
+        return entry.title
+    return f"{name} ({entry.title})"
+
+
+def _broken_problem(
+    hass: HomeAssistant,
+    problem_id: str,
+    title: str,
+    entries: list[ConfigEntry],
+    names: dict[str, str],
+) -> Problem:
+    can_reload = [
+        e.entry_id
+        for e in entries
+        if e.state in RELOADABLE and not entry_is_protected(hass, e)
+    ]
+    return Problem(
+        problem_id,
+        "integration",
+        HIGH,
+        "🔧",
+        title,
+        {
+            "integrations": sorted({e.domain for e in entries}),
+            "connections": [
+                {
+                    "name": e.title,
+                    "integration": names[e.domain],
+                    "state": e.state.value,
+                    "reason": e.reason,
+                }
+                for e in entries
+            ],
+            "can_reload": can_reload,
+            # Home Assistant keeps retrying the others by itself.
+            "stuck": [
+                e.entry_id
+                for e in entries
+                if e.entry_id in can_reload and e.state is ConfigEntryState.SETUP_ERROR
+            ],
+        },
+        fix="reload_integration" if can_reload else None,
+        members=sorted(e.entry_id for e in entries),
+    )
 
 
 def _automations(hass: HomeAssistant) -> list[Problem]:
@@ -232,7 +335,9 @@ def _last_run_error(hass: HomeAssistant, entity: er.RegistryEntry | None) -> str
     return list(runs.values())[-1].as_short_dict().get("error")
 
 
-def _devices(hass: HomeAssistant, skip_devices: set[str]) -> list[Problem]:
+def _devices(
+    hass: HomeAssistant, skip_devices: set[str], rules: Rules
+) -> list[Problem]:
     registry, devices = er.async_get(hass), dr.async_get(hass)
     states: dict[str, list[State]] = defaultdict(list)
     entries: dict[str, str] = {}
@@ -241,7 +346,7 @@ def _devices(hass: HomeAssistant, skip_devices: set[str]) -> list[Problem]:
             not entity.device_id
             or entity.device_id in skip_devices
             or entity.domain in PASSIVE_DOMAINS
-            or entity.platform == "mobile_app"
+            or entity.platform in PHONE_PLATFORMS
         ):
             continue
         entry = entity.config_entry_id and hass.config_entries.async_get_entry(
@@ -254,17 +359,17 @@ def _devices(hass: HomeAssistant, skip_devices: set[str]) -> list[Problem]:
             states[entity.device_id].append(state)
             entries[entity.device_id] = entry.entry_id
 
+    def name(device_id: str) -> str:
+        device = devices.async_get(device_id)
+        return (device and (device.name_by_user or device.name)) or "A device"
+
     offline: dict[str, list[str]] = defaultdict(list)
     for device_id, device_states in states.items():
-        if all(
+        if not is_ignored(rules, "device_offline", name(device_id)) and all(
             s.state == STATE_UNAVAILABLE and _age(s) >= OFFLINE_AFTER
             for s in device_states
         ):
             offline[entries[device_id]].append(device_id)
-
-    def name(device_id: str) -> str:
-        device = devices.async_get(device_id)
-        return (device and (device.name_by_user or device.name)) or "A device"
 
     found = []
     for entry_id, ids in offline.items():
@@ -303,7 +408,7 @@ def _batteries(hass: HomeAssistant, threshold: int) -> list[Problem]:
         if state.attributes.get("device_class") != "battery":
             continue
         entity = registry.async_get(state.entity_id)
-        if entity and entity.platform == "mobile_app":
+        if entity and entity.platform in PHONE_PLATFORMS:
             continue
         level = None
         if state.domain == "sensor":
@@ -331,7 +436,7 @@ def _batteries(hass: HomeAssistant, threshold: int) -> list[Problem]:
     return list(found.values())
 
 
-def _updates(hass: HomeAssistant) -> list[Problem]:
+def _updates(hass: HomeAssistant, rules: Rules) -> list[Problem]:
     waiting = {
         s.entity_id: {
             "name": s.attributes.get("title") or s.name,
@@ -340,6 +445,9 @@ def _updates(hass: HomeAssistant) -> list[Problem]:
         }
         for s in hass.states.async_all("update")
         if s.state == STATE_ON
+        and not is_ignored(
+            rules, "update", f"{s.attributes.get('title') or ''} {s.name}"
+        )
     }
     if not waiting:
         return []
@@ -447,21 +555,39 @@ def _log_errors(hass: HomeAssistant, skip_domains: set[str]) -> list[Problem]:
     return found
 
 
-async def async_scan(hass: HomeAssistant, battery_threshold: int) -> list[Problem]:
+# Within the same severity: things that need hands first.
+KIND_ORDER = ["battery", "devices_offline", "sign_in", "integration"]
+
+
+async def async_scan(
+    hass: HomeAssistant, battery_threshold: int, rules: Rules | None = None
+) -> list[Problem]:
     """Return every current problem, most important first."""
+    rules = rules or []
     registry = er.async_get(hass)
-    problems = find_urgent(hass)
+    urgent = find_urgent(hass)
     unsafe_devices = {
         entity.device_id
-        for p in problems
+        for p in urgent
         if (entity := registry.async_get(p.details["entity_id"])) and entity.device_id
     }
-    integrations = _integrations(hass)
-    problems += integrations
-    problems += _automations(hass)
-    problems += _devices(hass, unsafe_devices)
-    problems += _batteries(hass, battery_threshold)
-    problems += _updates(hass)
-    problems += await _repairs(hass)
-    problems += _log_errors(hass, {p.details["integration"] for p in integrations})
-    return sorted(problems, key=lambda p: p.severity)
+    integrations = await _integrations(hass, rules)
+    problems = [
+        *integrations,
+        *_automations(hass),
+        *_devices(hass, unsafe_devices, rules),
+        *_batteries(hass, battery_threshold),
+        *_updates(hass, rules),
+        *await _repairs(hass),
+        *_log_errors(hass, {d for p in integrations for d in p.details["integrations"]}),
+    ]
+    problems = urgent + [
+        p for p in problems if not problem_ignored(rules, p.kind, p.title)
+    ]
+    return sorted(
+        problems,
+        key=lambda p: (
+            p.severity,
+            KIND_ORDER.index(p.kind) if p.kind in KIND_ORDER else len(KIND_ORDER),
+        ),
+    )

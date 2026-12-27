@@ -38,7 +38,7 @@ from .const import (
     DOMAIN,
     MAX_LINES,
 )
-from .scanner import Problem, async_scan, find_urgent
+from .scanner import IGNORABLE, Problem, async_scan, find_urgent, problem_ignored
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -102,6 +102,7 @@ class Mechanic:
             "seen_claude": False,
             "undo": None,
             "updating": None,
+            "ignored": [],
             **(await self._store.async_load() or {}),
         }
         if self.option(CONF_DAILY, True):
@@ -147,7 +148,9 @@ class Mechanic:
 
     async def _scan(self) -> None:
         self.problems = await async_scan(
-            self.hass, int(self.option(CONF_BATTERY, DEFAULT_BATTERY))
+            self.hass,
+            int(self.option(CONF_BATTERY, DEFAULT_BATTERY)),
+            self._data["ignored"],
         )
         self.last_scan = dt_util.utcnow()
         for listener in self.listeners:
@@ -167,21 +170,21 @@ class Mechanic:
             await self._scan()
             done: list[str] = []
             if self.option(CONF_AUTO_FIX, True):
-                for problem in [
-                    p for p in self.problems if p.fix == "reload_integration"
-                ]:
-                    try:
-                        done.append(
-                            await fixes.reload_integration(
-                                self.hass, problem.details["entry_id"]
+                tried = set()
+                for problem in self.problems:
+                    for entry_id in problem.details.get("stuck", []):
+                        try:
+                            done.append(
+                                await fixes.reload_integration(self.hass, entry_id)
                             )
-                        )
-                        # Already told as a finished fix.
-                        self._data["known"].pop(problem.id, None)
-                    except Exception as err:  # noqa: BLE001
-                        _LOGGER.debug("Reload didn't help: %s", err)
+                            tried.add(problem.id)
+                        except Exception as err:  # noqa: BLE001
+                            _LOGGER.debug("Reload didn't help: %s", err)
                 if done:
                     await self._scan()
+                    # Already told as a finished fix, so not again as solved.
+                    for pid in tried - {p.id for p in self.problems}:
+                        self._data["known"].pop(pid, None)
             new, fixed = self._compare(self.problems)
             text = None
             if new or fixed or done:
@@ -209,7 +212,13 @@ class Mechanic:
         ]
         current = {p.id for p in problems}
         fixed = [
-            k["title"] for i, k in known.items() if i not in current and k["tell"]
+            k["title"]
+            for i, k in known.items()
+            if i not in current
+            and k["tell"]
+            and not problem_ignored(
+                self._data["ignored"], k.get("kind", ""), k["title"]
+            )
         ]
         self._data["known"] = {p.id: self._remember(p) for p in problems}
         return new, fixed
@@ -217,6 +226,7 @@ class Mechanic:
     @staticmethod
     def _remember(p: Problem) -> dict[str, Any]:
         return {
+            "kind": p.kind,
             "severity": p.severity,
             "members": p.members,
             "title": p.title,
@@ -291,6 +301,34 @@ class Mechanic:
             for n, i in enumerate(self._data["numbers"], 1)
             if i in current
         ]
+
+    @property
+    def ignored(self) -> list[dict[str, str]]:
+        """Return the ignore list."""
+        return self._data["ignored"]
+
+    async def async_ignore(self, what: str, text: str) -> str:
+        """Stop reporting something."""
+        text = text.strip()
+        if what != "any" and what not in IGNORABLE:
+            raise fixes.FixError("That kind of problem can't be ignored.")
+        if len(text) < 3:
+            raise fixes.FixError("Use at least three letters of the name.")
+        rule = {"what": what, "text": text}
+        if rule not in self.ignored:
+            self.ignored.append(rule)
+            await self._save()
+        async with self._lock:
+            await self._scan()
+        return f"Ignored from now on: {what}, name contains '{text}'."
+
+    async def async_unignore(self, number: int) -> str:
+        """Report something again."""
+        if not 1 <= number <= len(self.ignored):
+            raise fixes.FixError("There is no such number on the ignore list.")
+        rule = self.ignored.pop(number - 1)
+        await self._save()
+        return f"Reported again: {rule['what']}, name contains '{rule['text']}'."
 
     async def async_changed(self, undo: dict[str, Any] | None) -> None:
         """Save how to undo a change."""

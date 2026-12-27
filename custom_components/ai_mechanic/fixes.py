@@ -47,6 +47,19 @@ async def reload_integration(hass: HomeAssistant, entry_id: str) -> str:
     return f"{entry.title} was reloaded and works again."
 
 
+async def reload_integrations(hass: HomeAssistant, entry_ids: list[str]) -> str:
+    """Reload every broken connection of one problem."""
+    worked, failed = [], []
+    for entry_id in entry_ids:
+        try:
+            worked.append(await reload_integration(hass, entry_id))
+        except HomeAssistantError as err:
+            failed.append(str(err))
+    if not worked:
+        raise FixError("\n".join(failed) or "There is nothing to reload.")
+    return "\n".join(worked + failed)
+
+
 def _automation_id(hass: HomeAssistant, entity_id: str) -> str:
     entity = er.async_get(hass).async_get(entity_id)
     if entity is None or entity.domain != "automation":

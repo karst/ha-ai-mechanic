@@ -186,12 +186,12 @@ async def test_small_fix_runs_by_itself(hass, mechanic):
 
 async def test_small_fix_fails(hass, mechanic):
     await _broken(hass, [False, False, False])
-    assert "1. 🔧 Hue isn't working. Fix it?" in await mechanic.async_report()
+    assert "1. 🔧 demo_x (Hue) isn't working. Fix it?" in await mechanic.async_report()
 
 
 async def test_never_reloads_locks(hass, mechanic):
     entry = await _broken(hass, [False, True], protected=True)
-    assert await mechanic.async_report() == "1 thing today\n1. 🔧 Hue isn't working."
+    assert await mechanic.async_report() == "1 thing today\n1. 🔧 demo_x (Hue) isn't working."
     with pytest.raises(fixes.FixError):
         await fixes.reload_integration(hass, entry.entry_id)
 
@@ -224,7 +224,7 @@ async def test_mcp_basics(hass, mechanic, hass_client_no_auth):
     init = await (await rpc(client, "initialize", {"protocolVersion": "2025-06-18"})).json()
     assert init["result"]["protocolVersion"] == "2025-06-18"
     names = {t["name"] for t in (await (await rpc(client, "tools/list")).json())["result"]["tools"]}
-    assert "update_automation" in names and len(names) == 9
+    assert "update_automation" in names and len(names) == 12
     assert (await tool(client, "scan"))[0] == "No problems."
     assert (await tool(client, "details", number=4))[1]
     assert (await tool(client, "nope"))[1]
@@ -344,3 +344,65 @@ async def test_setup_flow_and_options(hass, aioclient_mock):
     await hass.services.async_call("button", "press", {"entity_id": "button.ai_mechanic_scan_now"}, blocking=True)
     assert sent(aioclient_mock)[-1] == "✅ No problems found."
     assert hass.states.get("sensor.ai_mechanic_problems").state == "0"
+
+
+async def test_ignore_batteries(hass, mechanic, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    for name in ("Google Maps Cherry Bomb", "Living Room TRV 3"):
+        hass.states.async_set(
+            f"sensor.{name.lower().replace(' ', '_')}", "4",
+            {"device_class": "battery", "friendly_name": name},
+        )
+    hass.states.async_set("sensor.unrelated", "1")
+    assert "Google Maps" in await mechanic.async_report()
+    text, failed = await tool(client, "ignore", what="battery", text="google maps")
+    assert not failed, text
+    text, _ = await tool(client, "scan")
+    assert "Google Maps" not in text and "TRV 3" in text
+    assert await mechanic.async_report() is None  # not announced as solved
+    await hass.config_entries.async_reload(mechanic.entry.entry_id)  # survives restart
+    mechanic = hass.data[DOMAIN]
+    assert "google maps" in (await tool(client, "ignored"))[0]
+    assert (await tool(client, "ignore", what="battery", text=" a "))[1]
+    assert (await tool(client, "ignore", what="safety", text="leak"))[1]
+    assert (await tool(client, "unignore", number=9))[1]
+    assert not (await tool(client, "unignore", number=1))[1]
+    assert "Google Maps" in (await tool(client, "scan"))[0]
+
+
+async def test_safety_is_never_ignored(hass, mechanic, freezer):
+    await mechanic.async_ignore("any", "Kitchen leak")
+    hass.states.async_set(
+        "binary_sensor.leak", "unavailable",
+        {"device_class": "moisture", "friendly_name": "Kitchen leak"},
+    )
+    freezer.tick(700)
+    assert "🚨 Kitchen leak" in await mechanic.async_report()
+
+
+async def test_scan_shows_five_unless_asked(hass, mechanic, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    for i in range(8):
+        hass.states.async_set(f"sensor.b{i}", "9", {"device_class": "battery", "friendly_name": f"S{i}"})
+    short, _ = await tool(client, "scan")
+    assert len(short.splitlines()) == 6 and "3 less important" in short
+    assert len((await tool(client, "scan", all=True))[0].splitlines()) == 8
+    assert len((await tool(client, "last_list"))[0].splitlines()) == 6
+    assert not (await tool(client, "details", number=8))[1]
+
+
+async def test_bluetooth_is_one_problem(hass, mechanic):
+    mock_integration(hass, MockModule("bluetooth"))
+    mock_integration(hass, MockModule("ble_x", dependencies=["bluetooth_adapters"]))
+    mock_integration(hass, MockModule("other_x"))
+    entries = [("bluetooth", "UB500")] + [("ble_x", f"H{i}") for i in range(5)]
+    entries += [("other_x", "192.168.178.139"), ("other_x", "b")]
+    for domain, title in entries:
+        MockConfigEntry(domain=domain, title=title, state=ConfigEntryState.SETUP_RETRY).add_to_hass(hass)
+    titles = [p.title for p in await mechanic.async_scan_now()]
+    assert titles == [
+        "Bluetooth adapter UB500 isn't working, and neither are 5 Bluetooth devices.",
+        "other_x: 2 connections aren't working.",
+    ]
+    await mechanic.async_ignore("integration", "192.168")
+    assert mechanic.problems[-1].title == "other_x (b) isn't working."

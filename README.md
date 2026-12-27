@@ -52,14 +52,23 @@ systemctl --user enable --now ai-mechanic.service ai-mechanic-heartbeat.timer ai
 sudo loginctl enable-linger "$USER"
 ```
 
+### Update
+Update AI Mechanic in the Home Assistant Marketplace and restart. Then, on the Linux machine:
+```bash
+cd ~/ha-ai-mechanic && git pull && linux/update.sh
+```
+
 ## What to say
 - **scan**: check everything now
 - **more on 1**: explain a problem
 - **fix 1**: Claude says what will change, and you tap Allow
+- **show me the rest**: see more than the top five
+- **ignore Google Maps batteries**: stop hearing about something
+- **what do you ignore?**: see that list, and turn something back on
 - **undo**: put the last automation change back
 
 ## Safety
-- Claude gets its own key, which only opens the nine AI Mechanic tools. It has no Home Assistant login, and can't use the terminal or files on your Linux machine.
+- Claude gets its own key, which only opens the AI Mechanic tools. It has no Home Assistant login, and can't use the terminal or files on your Linux machine.
 - Home Assistant enforces the off-limits list, whatever Claude tries. It refuses to change any automation that involves a lock or alarm, so fix those by hand.
 - An automation change is checked first, and the old version is kept for **undo**. An update only starts after a backup.
 - Only allow yourself in Telegram: anyone on the allowlist can approve fixes.
