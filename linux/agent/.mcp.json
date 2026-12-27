@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "mechanic": {
+      "type": "http",
+      "url": "${AI_MECHANIC_URL}/api/ai_mechanic/mcp",
+      "headers": { "Authorization": "Bearer ${AI_MECHANIC_KEY}" }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+[Unit]
+Description=AI Mechanic heartbeat
+
+[Service]
+Type=oneshot
+ExecStart=%h/ai-mechanic/heartbeat.sh

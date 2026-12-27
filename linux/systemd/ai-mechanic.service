@@ -1,0 +1,13 @@
+[Unit]
+Description=AI Mechanic (Claude with Telegram)
+StartLimitIntervalSec=0
+
+[Service]
+Type=forking
+ExecStart=/usr/bin/env tmux -L ai-mechanic new-session -d -s mechanic -x 200 -y 50 %h/ai-mechanic/run.sh
+ExecStop=/usr/bin/env tmux -L ai-mechanic kill-server
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

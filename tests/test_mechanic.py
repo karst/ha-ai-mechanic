@@ -1,0 +1,346 @@
+"""Tests for AI Mechanic."""
+
+import logging
+from unittest.mock import patch
+
+import pytest
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    MockModule,
+    async_fire_time_changed,
+    async_mock_service,
+    mock_integration,
+    mock_platform,
+)
+import yaml
+
+from custom_components.ai_mechanic import fixes
+from custom_components.ai_mechanic.const import DOMAIN
+from homeassistant import config_entries
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
+from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.setup import async_setup_component
+
+KEY = "test-key"
+API = "https://api.telegram.org/botT/sendMessage"
+
+
+@pytest.fixture
+async def mechanic(hass, aioclient_mock):
+    aioclient_mock.post(API, json={"ok": True})
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={"bot_token": "T", "chat_id": "1", "key": KEY}
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return hass.data[DOMAIN]
+
+
+@pytest.fixture(autouse=True)
+def _clean_handlers():
+    yield
+    config_entries.HANDLERS.pop("demo_x", None)
+
+
+def sent(aioclient_mock):
+    return [c[2]["text"] for c in aioclient_mock.mock_calls if "telegram" in str(c[1])]
+
+
+@pytest.fixture
+async def automations(hass, tmp_path):
+    hass.config.config_dir = str(tmp_path)
+    items = [
+        {
+            "id": "1",
+            "alias": "Hall lights",
+            "triggers": [{"trigger": "state", "entity_id": "binary_sensor.hall_motoin"}],
+            "actions": [{"action": "light.turn_on", "target": {"entity_id": "light.hall"}}],
+        },
+        {
+            "id": "2",
+            "alias": "Front door",
+            "triggers": [{"trigger": "state", "entity_id": "binary_sensor.hall_motoin"}],
+            "actions": [{"action": "lock.unlock", "target": {"entity_id": "lock.front"}}],
+        },
+    ]
+    path = tmp_path / "automations.yaml"
+    path.write_text(yaml.safe_dump(items))
+    (tmp_path / "configuration.yaml").write_text("automation: !include automations.yaml\n")
+    hass.states.async_set("binary_sensor.hall_motion", "off")
+    hass.states.async_set("light.hall", "off")
+    hass.states.async_set("lock.front", "locked")
+    assert await async_setup_component(hass, "automation", {"automation": items})
+    await hass.async_block_till_done()
+    return path
+
+
+async def rpc(client, method, params=None, key=KEY):
+    return await client.post(
+        "/api/ai_mechanic/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}},
+        headers={"Authorization": f"Bearer {key}"},
+    )
+
+
+async def tool(client, name, **args):
+    result = (await (await rpc(client, "tools/call", {"name": name, "arguments": args})).json())["result"]
+    return result["content"][0]["text"], result["isError"]
+
+
+async def test_report_is_short_and_never_repeats(hass, mechanic, aioclient_mock):
+    assert await mechanic.async_report() is None  # quiet when all is well
+    for i in range(7):
+        hass.states.async_set(
+            f"sensor.b{i}", "9", {"device_class": "battery", "friendly_name": f"Sensor {i}"}
+        )
+    hass.states.async_set("sensor.ok", "80", {"device_class": "battery"})
+    hass.states.async_set("sensor.unknown", "unknown", {"device_class": "battery"})
+    text = await mechanic.async_report()
+    assert text.startswith("7 things today\n1. 🔋 Sensor")
+    assert "…and 2 more" in text and len(text.splitlines()) == 7
+    assert sent(aioclient_mock) == [text]
+    assert await mechanic.async_report() is None  # not again
+    hass.states.async_set("sensor.b0", "3", {"device_class": "battery", "friendly_name": "Sensor 0"})
+    assert "Sensor 0" in await mechanic.async_report()  # worse
+    hass.states.async_set("sensor.b0", "100", {"device_class": "battery"})
+    assert (await mechanic.async_report()).startswith("✅ Solved: Sensor 0")
+
+
+async def test_daily_time(hass, mechanic, freezer):
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
+    freezer.move_to("2027-01-05 08:00:00+00:00")
+    await hass.config_entries.async_reload(mechanic.entry.entry_id)
+    with patch("custom_components.ai_mechanic.mechanic.Mechanic.async_report") as report:
+        freezer.move_to("2027-01-05 08:59:00+00:00")
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert not report.called
+        freezer.move_to("2027-01-05 09:00:01+00:00")
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert report.call_count == 1
+
+
+async def test_urgent_sensor_once_then_solved(hass, mechanic, aioclient_mock, freezer):
+    attrs = {"device_class": "moisture", "friendly_name": "Kitchen leak"}
+    hass.states.async_set("binary_sensor.leak", "unavailable", attrs)
+    await mechanic._watch(None)
+    assert not sent(aioclient_mock)
+    freezer.tick(700)
+    await mechanic._watch(None)
+    await mechanic._watch(None)
+    assert len(sent(aioclient_mock)) == 1 and "🚨 Kitchen leak" in sent(aioclient_mock)[0]
+    assert await mechanic.async_report() is None
+    hass.states.async_set("binary_sensor.leak", "off", attrs)
+    await mechanic._watch(None)
+    assert sent(aioclient_mock)[-1].startswith("✅ Solved")
+
+
+async def test_claude_stops_and_returns(hass, mechanic, aioclient_mock, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    mechanic._heard_claude -= 4000
+    await mechanic._watch(None)
+    assert not sent(aioclient_mock)  # never connected yet
+    headers = {"Authorization": f"Bearer {KEY}"}
+    assert (await client.post("/api/ai_mechanic/heartbeat", headers=headers)).status == 200
+    mechanic._heard_claude -= 4000
+    await mechanic._watch(None)
+    await mechanic._watch(None)
+    assert len(sent(aioclient_mock)) == 1 and "Claude has stopped" in sent(aioclient_mock)[0]
+    await client.post("/api/ai_mechanic/heartbeat", headers=headers)
+    assert sent(aioclient_mock)[-1] == "✅ Claude is back."
+
+
+async def _broken(hass, results, protected=False):
+    # Newer versions of Home Assistant want None instead of True.
+    success = True if (MAJOR_VERSION, MINOR_VERSION) < (2026, 11) else None
+
+    async def setup(hass, entry):
+        if not results.pop(0):
+            raise ConfigEntryError("no connection")
+        return success
+
+    async def unload(hass, entry):
+        return success
+
+    mock_integration(hass, MockModule("demo_x", async_setup_entry=setup, async_unload_entry=unload))
+    mock_platform(hass, "demo_x.config_flow", None)
+    entry = MockConfigEntry(domain="demo_x", title="Hue")
+    entry.add_to_hass(hass)
+    if protected:
+        er.async_get(hass).async_get_or_create("lock", "demo_x", "l", config_entry=entry)
+    config_entries.HANDLERS["demo_x"] = config_entries.ConfigFlow
+    await hass.config_entries.async_setup(entry.entry_id)
+    return entry
+
+
+async def test_small_fix_runs_by_itself(hass, mechanic):
+    entry = await _broken(hass, [False, True])
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert await mechanic.async_report() == "✅ Hue was reloaded and works again."
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_small_fix_fails(hass, mechanic):
+    await _broken(hass, [False, False, False])
+    assert "1. 🔧 Hue isn't working. Fix it?" in await mechanic.async_report()
+
+
+async def test_never_reloads_locks(hass, mechanic):
+    entry = await _broken(hass, [False, True], protected=True)
+    assert await mechanic.async_report() == "1 thing today\n1. 🔧 Hue isn't working."
+    with pytest.raises(fixes.FixError):
+        await fixes.reload_integration(hass, entry.entry_id)
+
+
+async def test_offline_devices(hass, mechanic, freezer):
+    entry = await _broken(hass, [True])
+    devices, entities = dr.async_get(hass), er.async_get(hass)
+    for i in range(5):
+        device = devices.async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={("demo_x", str(i))}, name=f"Plug {i}"
+        )
+        e = entities.async_get_or_create("switch", "demo_x", str(i), config_entry=entry, device_id=device.id)
+        hass.states.async_set(e.entity_id, "unavailable" if i else "on")
+    assert await mechanic.async_scan_now() == []
+    freezer.tick(4000)
+    assert [p.title for p in await mechanic.async_scan_now()] == ["4 Hue devices are offline."]
+
+
+async def test_key_is_required(hass, mechanic, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    for key in ("", "wrong", KEY + "x", "é"):
+        assert (await rpc(client, "tools/list", key=key)).status == 401
+    assert (await client.post("/api/ai_mechanic/heartbeat")).status == 401
+    await hass.config_entries.async_unload(mechanic.entry.entry_id)
+    assert (await rpc(client, "tools/list")).status == 401
+
+
+async def test_mcp_basics(hass, mechanic, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    init = await (await rpc(client, "initialize", {"protocolVersion": "2025-06-18"})).json()
+    assert init["result"]["protocolVersion"] == "2025-06-18"
+    names = {t["name"] for t in (await (await rpc(client, "tools/list")).json())["result"]["tools"]}
+    assert "update_automation" in names and len(names) == 9
+    assert (await tool(client, "scan"))[0] == "No problems."
+    assert (await tool(client, "details", number=4))[1]
+    assert (await tool(client, "nope"))[1]
+    assert (await tool(client, "details"))[1]
+
+
+async def _use_files(path):
+    return patch(
+        "homeassistant.config.load_yaml_config_file",
+        side_effect=lambda *a, **k: {"automation": yaml.safe_load(path.read_text())},
+    )
+
+
+async def test_fix_renamed_sensor_and_undo(hass, mechanic, automations, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    text = await mechanic.async_report()
+    assert '"Hall lights" uses something that no longer exists. Fix it?' in text
+    number = next(l.split(".")[0] for l in text.splitlines() if "Hall" in l)
+    details, _ = await tool(client, "details", number=int(number))
+    assert "binary_sensor.hall_motion" in details  # suggests the right one
+    before = automations.read_text()
+    args = {"old": "binary_sensor.hall_motoin", "new": "binary_sensor.hall_motion"}
+    with await _use_files(automations):
+        message, failed = await tool(client, "replace_entity", entity_id="automation.hall_lights", **args)
+        assert not failed, message
+        saved = yaml.safe_load(automations.read_text())
+        assert saved[0]["triggers"][0]["entity_id"] == "binary_sensor.hall_motion"
+        assert saved[1] == yaml.safe_load(before)[1]
+        # Off limits, even for a harmless looking change
+        message, failed = await tool(client, "replace_entity", entity_id="automation.front_door", **args)
+        assert failed and "off limits" in message
+        message, failed = await tool(client, "undo")
+        assert not failed, message
+    assert yaml.safe_load(automations.read_text()) == yaml.safe_load(before)
+    assert (await tool(client, "undo"))[1]
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        {"action": "lock.unlock", "target": {"entity_id": "lock.front"}},
+        {"action": "alarm_control_panel.alarm_disarm"},
+        {"device_id": "abc", "domain": "lock", "type": "unlock"},
+        {"action": "{{ 'lock' }}.{{ 'unlock' }}"},
+        {"action": "shell_command.x"},
+        {"action": "homeassistant.turn_on", "target": {"entity_id": "LOCK.front"}},
+    ],
+)
+async def test_cannot_add_forbidden_actions(hass, mechanic, automations, action):
+    before = automations.read_text()
+    config = {"alias": "Hall lights", "triggers": [], "actions": [action]}
+    with pytest.raises(fixes.FixError, match="off limits"):
+        await fixes.update_automation(hass, "automation.hall_lights", config)
+    assert automations.read_text() == before
+
+
+async def test_invalid_or_secret_automation_is_refused(hass, mechanic, automations):
+    before = automations.read_text()
+    with pytest.raises(fixes.FixError):
+        await fixes.update_automation(hass, "automation.hall_lights", {"alias": "x", "triggers": 5, "nonsense": 1})
+    assert automations.read_text() == before
+    automations.write_text(before + "\n# !secret x")
+    with pytest.raises(fixes.FixError, match="by hand"):
+        await fixes.get_automation(hass, "automation.hall_lights")
+
+
+async def test_updates(hass, mechanic, aioclient_mock, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    hass.states.async_set("update.a", "on", {"title": "Core", "latest_version": "2", "supported_features": 8})
+    hass.states.async_set("update.b", "on", {"title": "Plug", "latest_version": "2", "supported_features": 1})
+    assert "2 updates are waiting" in await mechanic.async_report()
+    install = async_mock_service(hass, "update", "install")
+    assert not (await tool(client, "install_update", entity_id="update.a"))[1]
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert install[0].data == {"entity_id": "update.a", "backup": True}
+    assert sent(aioclient_mock)[-1] == "✅ Core is updated."
+    # No backup possible: nothing is installed
+    await tool(client, "install_update", entity_id="update.b")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(install) == 1 and "No backup" in sent(aioclient_mock)[-1]
+    assert (await tool(client, "install_update", entity_id="light.x"))[1]
+
+
+async def test_log_errors_and_repairs(hass, mechanic):
+    from homeassistant.helpers import issue_registry as ir
+
+    assert await async_setup_component(hass, "system_log", {})
+    logging.getLogger("homeassistant.components.tuya.x").error("token bad")
+    await hass.async_block_till_done()
+    ir.async_create_issue(hass, "tuya", "old", is_fixable=False, severity=ir.IssueSeverity.ERROR, translation_key="nope")
+    titles = [p.title for p in await mechanic.async_scan_now()]
+    assert titles[0].endswith("See Settings > Repairs.")
+    assert "tuya logged 1 error." in titles
+
+
+async def test_setup_flow_and_options(hass, aioclient_mock):
+    aioclient_mock.post(API, status=401)
+    flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    data = {"bot_token": "T", "chat_id": "1"}
+    flow = await hass.config_entries.flow.async_configure(flow["flow_id"], data)
+    assert flow["errors"] == {"base": "telegram"}
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(API, json={"ok": True})
+    flow = await hass.config_entries.flow.async_configure(flow["flow_id"], data)
+    assert flow["step_id"] == "key"
+    flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
+    await hass.async_block_till_done()
+    entry = flow["result"]
+    assert entry.state is ConfigEntryState.LOADED and len(entry.data["key"]) > 40
+    options = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        options["flow_id"],
+        {"daily_scan": False, "scan_time": "10:00:00", "battery_threshold": 20, "auto_fix": False},
+    )
+    await hass.async_block_till_done()
+    assert entry.options["battery_threshold"] == 20 and entry.state is ConfigEntryState.LOADED
+    await hass.services.async_call("button", "press", {"entity_id": "button.ai_mechanic_scan_now"}, blocking=True)
+    assert sent(aioclient_mock)[-1] == "✅ No problems found."
+    assert hass.states.get("sensor.ai_mechanic_problems").state == "0"

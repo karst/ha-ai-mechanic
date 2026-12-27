@@ -1,0 +1,73 @@
+# AI Mechanic for Home Assistant
+
+Finds problems in your Home Assistant, sends you a short Telegram message, and lets Claude fix them with your approval.
+
+> **2 things today**
+> 1. 🔧 "Hall lights" uses something that no longer exists. Fix it?
+> 2. 🔋 Bathroom motion sensor needs a new or charged battery (4%).
+
+- **Scans every day at 10:00** and stays quiet when there is nothing new. Scans run in Home Assistant and use none of your Claude limit.
+- **Warns you right away** when a leak, smoke, gas or CO sensor goes offline.
+- **Small fixes run by themselves:** reloading a stuck integration.
+- **Everything else needs your tap** on Allow in Telegram.
+- **Off limits:** locks, alarms, user accounts and deletions.
+
+This is an early version. It isn't made or supported by Anthropic or Home Assistant.
+
+## 1. Home Assistant
+
+You need Home Assistant 2026.11 or later for the Marketplace.
+
+1. In Telegram, send `/newbot` to [@BotFather](https://t.me/BotFather). Keep the token to yourself. Then send your new bot a message.
+2. Get your own Telegram ID from [@userinfobot](https://t.me/userinfobot).
+3. In Home Assistant, go to **Settings > Marketplace**, add `https://github.com/karst/ha-ai-mechanic` as a custom repository of the type integration, and install **AI Mechanic**. Restart Home Assistant.
+4. Go to **Settings > Devices & services > Add integration > AI Mechanic**. Enter the token and your ID, and copy the key it shows.
+
+Daily reports now work, even without Claude.
+
+## 2. Claude on a Linux machine
+
+This is for chatting and fixes. The machine has to be always on.
+
+### Before you start
+- [Claude Code](https://code.claude.com/docs/en/quickstart), signed in with your paid Claude plan
+- [Bun](https://bun.sh)
+- `tmux`, `curl` and `git` from your package manager
+
+### Install
+```bash
+git clone https://github.com/karst/ha-ai-mechanic.git
+cd ha-ai-mechanic/linux
+./install.sh
+```
+
+### Connect Telegram
+1. Run `claude` in your home folder and enter `/plugin install telegram@claude-plugins-official`. Choose the user scope, then exit.
+2. Run `claude --channels plugin:telegram@claude-plugins-official` and send your bot a message. It replies with a code.
+3. In Claude, enter `/telegram:access pair CODE` and then `/telegram:access policy allowlist`. Exit.
+4. Run `~/ai-mechanic/run.sh` once, accept the questions it asks, and send your bot "scan". When it answers, exit.
+5. Start it for good:
+```bash
+systemctl --user enable --now ai-mechanic.service ai-mechanic-heartbeat.timer ai-mechanic-refresh.timer
+sudo loginctl enable-linger "$USER"
+```
+
+## What to say
+- **scan**: check everything now
+- **more on 1**: explain a problem
+- **fix 1**: Claude says what will change, and you tap Allow
+- **undo**: put the last automation change back
+
+## Safety
+- Claude gets its own key, which only opens the nine AI Mechanic tools. It has no Home Assistant login, and can't use the terminal or files on your Linux machine.
+- Home Assistant enforces the off-limits list, whatever Claude tries. It refuses to change any automation that involves a lock or alarm, so fix those by hand.
+- An automation change is checked first, and the old version is kept for **undo**. An update only starts after a backup.
+- Only allow yourself in Telegram: anyone on the allowlist can approve fixes.
+- When you chat, the problem details Claude looks up are sent to Anthropic, like any other Claude conversation.
+
+## Good to know
+- Claude can only edit automations made in the Home Assistant editor (`automations.yaml`).
+- If Claude stops, you get a message after about 30 minutes. This checks that Claude is running, not that it's still signed in.
+- Claude Code's Telegram connection is a research preview and may change.
+- Claude uses the Sonnet model to save usage. You can change it in `~/.config/ai-mechanic/env`.
+- To see Claude working: `tmux -L ai-mechanic attach`. Leave with Ctrl+B, then D.

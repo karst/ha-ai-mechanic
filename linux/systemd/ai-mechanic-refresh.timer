@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh AI Mechanic every night, which saves usage
+
+[Timer]
+OnCalendar=*-*-* 04:00
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,15 @@
+{
+  "domain": "ai_mechanic",
+  "name": "AI Mechanic",
+  "after_dependencies": ["automation", "backup", "system_log", "trace"],
+  "codeowners": ["@karst"],
+  "config_flow": true,
+  "dependencies": ["http"],
+  "documentation": "https://github.com/karst/ha-ai-mechanic",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/karst/ha-ai-mechanic/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

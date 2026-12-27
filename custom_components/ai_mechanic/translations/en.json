@@ -1,0 +1,32 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect Telegram",
+        "description": "Create a bot with @BotFather and send your new bot a message first. You can get your own ID from @userinfobot. You will get a test message.",
+        "data": { "bot_token": "Bot token", "chat_id": "Your Telegram ID" }
+      },
+      "key": {
+        "title": "Key for Claude",
+        "description": "The installer on your Linux machine asks for this key:\n\n`{key}`\n\nIt only gives access to AI Mechanic, not to the rest of Home Assistant. You can find it again under Configure. Don't share it."
+      }
+    },
+    "error": {
+      "telegram": "The test message didn't arrive. Check the token and ID, and make sure you have sent your bot a message."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "AI Mechanic",
+        "description": "Key for Claude: `{key}`",
+        "data": {
+          "daily_scan": "Scan every day",
+          "scan_time": "Time of the daily scan",
+          "battery_threshold": "Report batteries at or below",
+          "auto_fix": "Reload stuck integrations without asking"
+        }
+      }
+    }
+  }
+}

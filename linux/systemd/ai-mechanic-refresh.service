@@ -1,0 +1,6 @@
+[Unit]
+Description=Give AI Mechanic a fresh, short conversation
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env systemctl --user try-restart ai-mechanic.service

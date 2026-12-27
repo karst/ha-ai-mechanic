@@ -1,0 +1,37 @@
+{
+  "enabledMcpjsonServers": ["mechanic"],
+  "permissions": {
+    "defaultMode": "default",
+    "disableBypassPermissionsMode": "disable",
+    "allow": [
+      "mcp__mechanic__scan",
+      "mcp__mechanic__last_list",
+      "mcp__mechanic__details",
+      "mcp__mechanic__get_automation",
+      "mcp__mechanic__reload_integration",
+      "mcp__plugin_telegram_telegram__reply",
+      "mcp__plugin_telegram_telegram__react",
+      "mcp__plugin_telegram_telegram__edit_message"
+    ],
+    "ask": [
+      "mcp__mechanic__replace_entity",
+      "mcp__mechanic__update_automation",
+      "mcp__mechanic__install_update",
+      "mcp__mechanic__undo"
+    ],
+    "deny": [
+      "Bash",
+      "Read",
+      "Edit",
+      "Write",
+      "NotebookEdit",
+      "Glob",
+      "Grep",
+      "WebFetch",
+      "WebSearch",
+      "Agent",
+      "CronCreate",
+      "mcp__plugin_telegram_telegram__download_attachment"
+    ]
+  }
+}
