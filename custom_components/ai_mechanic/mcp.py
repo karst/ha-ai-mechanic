@@ -136,8 +136,31 @@ TOOLS = [
         {},
     ),
     _tool(
+        "create_automation",
+        "Create an automation. Home Assistant runs it by itself, without AI. To tell "
+        "the user something, use the action ai_mechanic.send_message with data: "
+        "{message: ...}. The message can be a template.",
+        {
+            "summary": {
+                "type": "string",
+                "description": "When it runs and what it does, in one plain sentence",
+            },
+            "config": {
+                "type": "object",
+                "description": "Complete automation: alias, triggers, conditions, "
+                "actions, mode",
+            },
+        },
+    ),
+    _tool("my_automations", "List the automations made with create_automation.", {}, True),
+    _tool(
+        "remove_automation",
+        "Remove an automation that was made with create_automation.",
+        AUTOMATION,
+    ),
+    _tool(
         "find_entities",
-        "Find entities for a card by name, area or ID. Every word has to match.",
+        "Find entities for a card or automation by name, area or ID. Every word has to match.",
         {"query": {"type": "string", "description": "For example living room temperature"}},
         True,
     ),
@@ -185,7 +208,7 @@ TOOLS = [
         },
     ),
     _tool("changelog", "What changed in AI Mechanic in recent versions.", {}, True),
-    _tool("undo", "Undo the last automation change or published card.", {}),
+    _tool("undo", "Undo the last change to an automation or dashboard.", {}),
 ]
 
 
@@ -250,6 +273,15 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
         return await fixes.use_control(hass, str(args["entity_id"]), args.get("option"))
     if name == "restart_home_assistant":
         return await mechanic.async_restart()
+    if name == "create_automation":
+        entity_id, undo = await fixes.create_automation(hass, dict(args["config"]))
+        await mechanic.async_changed(undo)
+        return f"Created and running: {entity_id}. It uses no AI. It can be undone."
+    if name == "my_automations":
+        return _json(fixes.own_automations(hass))
+    if name == "remove_automation":
+        await fixes.remove_automation(hass, args["entity_id"])
+        return "Removed."
     if name == "find_entities":
         return _json(dashboards.find_entities(hass, str(args["query"])))
     if name == "experiments":

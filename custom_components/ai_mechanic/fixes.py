@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import re
 from typing import Any
+import uuid
 
 from homeassistant.components.automation.config import async_validate_config_item
 from homeassistant.config import AUTOMATION_CONFIG_PATH
@@ -21,8 +23,8 @@ from .scanner import RELOADABLE, entry_is_protected
 PROTECTED = re.compile(r"(?<![a-z0-9])(lock|unlock|alarm_control_panel|alarm_\w+)(?![a-z0-9])", re.I)
 # Actions that reach outside normal automations.
 FORBIDDEN = re.compile(
-    r"(?<![a-z0-9_])(shell_command|python_script|pyscript|rest_command|hassio|"
-    r"recorder|backup|command_line|ai_mechanic)\.",
+    r"(?<![a-z0-9_])(?:(?:shell_command|python_script|pyscript|rest_command|hassio|"
+    r"recorder|backup|command_line)\.|ai_mechanic\.(?!send_message(?!\w)))",
     re.I,
 )
 UPDATE_CAN_BACK_UP = 8
@@ -101,16 +103,25 @@ async def get_automation(hass: HomeAssistant, entity_id: str) -> dict[str, Any]:
     return data[_find(data, automation_id)]
 
 
-async def _write(hass: HomeAssistant, automation_id: str, config: dict[str, Any]) -> None:
+async def _edit(
+    hass: HomeAssistant, change: Callable[[list[dict[str, Any]]], None]
+) -> None:
     path = hass.config.path(AUTOMATION_CONFIG_PATH)
 
     def _save() -> None:
         data = _load(path)
-        data[_find(data, automation_id)] = config
+        change(data)
         write_utf8_file_atomic(path, dump(data))
 
     await hass.async_add_executor_job(_save)
     await hass.services.async_call("automation", "reload", blocking=True)
+
+
+async def _write(hass: HomeAssistant, automation_id: str, config: dict[str, Any]) -> None:
+    def _replace(data: list[dict[str, Any]]) -> None:
+        data[_find(data, automation_id)] = config
+
+    await _edit(hass, _replace)
 
 
 async def update_automation(
@@ -291,3 +302,102 @@ async def use_control(hass: HomeAssistant, entity_id: str, option: str | None) -
         f"Sent to the device: {state.name}. "
         "Home Assistant can't always see whether the device finished."
     )
+
+
+# New automations. Their ID shows that they were made here, and only those can
+# be removed.
+OWN_ID = "ai_mechanic_"
+ENTITY_ID = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
+
+
+def _targets(value: Any, inside: bool = False) -> set[str]:
+    """Return the entities a configuration names directly."""
+    if isinstance(value, dict):
+        return {e for k, v in value.items() for e in _targets(v, k == "entity_id")}
+    if isinstance(value, list):
+        return {e for v in value for e in _targets(v, inside)}
+    if inside and isinstance(value, str):
+        return {e for e in re.split(r"\s*,\s*", value) if ENTITY_ID.fullmatch(e)}
+    return set()
+
+
+async def create_automation(
+    hass: HomeAssistant, config: dict[str, Any]
+) -> tuple[str, dict[str, Any]]:
+    """Add an automation. Returns its entity ID and what is needed to undo it."""
+    name = str(config.get("alias") or "").strip()
+    if not name:
+        raise FixError("The automation needs a name (alias).")
+    if not (config.get("triggers") or config.get("trigger")):
+        raise FixError("The automation needs a trigger.")
+    automation_id = OWN_ID + uuid.uuid4().hex[:12]
+    note = "Made by AI Mechanic."
+    description = str(config.get("description") or "").strip()
+    new = {
+        **config,
+        "id": automation_id,
+        "alias": name,
+        "description": f"{description} {note}".strip(),
+    }
+    _check_allowed({}, new)
+    missing = sorted(
+        e for e in _targets(new) if e != "all" and hass.states.get(e) is None
+    )
+    if missing:
+        raise FixError(f"These don't exist: {', '.join(missing)}. Use find_entities.")
+    try:
+        await async_validate_config_item(hass, automation_id, new)
+    except Exception as err:  # badly formed input can raise anything
+        raise FixError(f"The automation isn't valid: {err}") from err
+
+    await _edit(hass, lambda data: data.append(new))
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "automation", "automation", automation_id
+    )
+    state = hass.states.get(entity_id) if entity_id else None
+    if state is None or state.state == STATE_UNAVAILABLE:
+        await _remove(hass, automation_id)
+        raise FixError(
+            "Home Assistant didn't load the automation, so it was taken out again."
+        )
+    return entity_id, {"kind": "automation", "id": automation_id}
+
+
+async def _remove(hass: HomeAssistant, automation_id: str) -> None:
+    if not automation_id.startswith(OWN_ID):
+        raise FixError(
+            "I can only remove automations that I made. Remove this one in Settings."
+        )
+
+    def _delete(data: list[dict[str, Any]]) -> None:
+        data.pop(_find(data, automation_id))
+
+    await _edit(hass, _delete)
+    registry = er.async_get(hass)
+    if entity_id := registry.async_get_entity_id(
+        "automation", "automation", automation_id
+    ):
+        registry.async_remove(entity_id)
+
+
+async def remove_automation(hass: HomeAssistant, entity_id: str) -> None:
+    """Remove an automation that was made here."""
+    await _remove(hass, _automation_id(hass, entity_id))
+
+
+def own_automations(hass: HomeAssistant) -> list[dict[str, Any]]:
+    """Return the automations that were made here."""
+    found = []
+    for entity in er.async_get(hass).entities.values():
+        if entity.domain != "automation" or not str(entity.unique_id).startswith(OWN_ID):
+            continue
+        if state := hass.states.get(entity.entity_id):
+            found.append(
+                {
+                    "entity_id": entity.entity_id,
+                    "name": state.name,
+                    "state": state.state,
+                    "last_triggered": state.attributes.get("last_triggered"),
+                }
+            )
+    return found

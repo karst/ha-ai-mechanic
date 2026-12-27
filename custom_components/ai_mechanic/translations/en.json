@@ -4,7 +4,10 @@
       "user": {
         "title": "Connect Telegram",
         "description": "Create a bot with @BotFather and send your new bot a message first. You can get your own ID from @userinfobot. You will get a test message.",
-        "data": { "bot_token": "Bot token", "chat_id": "Your Telegram ID" }
+        "data": {
+          "bot_token": "Bot token",
+          "chat_id": "Your Telegram ID"
+        }
       },
       "key": {
         "title": "Key for Claude",
@@ -26,6 +29,18 @@
           "battery_threshold": "Report batteries at or below",
           "auto_fix": "Reload stuck integrations without asking",
           "auto_update": "Install tested AI Mechanic updates by itself"
+        }
+      }
+    }
+  },
+  "services": {
+    "send_message": {
+      "name": "Send message",
+      "description": "Sends a message to your AI Mechanic chat in Telegram. Doesn't use AI.",
+      "fields": {
+        "message": {
+          "name": "Message",
+          "description": "The text to send."
         }
       }
     }

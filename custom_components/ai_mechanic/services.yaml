@@ -1,0 +1,8 @@
+send_message:
+  fields:
+    message:
+      required: true
+      example: The washing machine is done.
+      selector:
+        text:
+          multiline: true

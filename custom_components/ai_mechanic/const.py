@@ -1,7 +1,7 @@
 """Constants for AI Mechanic."""
 
 DOMAIN = "ai_mechanic"
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 # Raise this when an update really needs a restart. See views.py.
 SHELL_VERSION = 1
@@ -19,6 +19,7 @@ DEFAULT_SCAN_TIME = "10:00:00"
 DEFAULT_BATTERY = 15
 
 MAX_LINES = 5
+MAX_MESSAGES_PER_HOUR = 20  # from automations, against mistakes that repeat
 OFFLINE_AFTER = 3600  # seconds before an offline device is a problem
 URGENT_AFTER = 600  # same, for leak, smoke, gas and CO sensors
 CLAUDE_SILENT_AFTER = 1800

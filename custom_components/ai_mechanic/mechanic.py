@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 import logging
@@ -42,6 +43,7 @@ from .const import (
     DEFAULT_SCAN_TIME,
     DOMAIN,
     MAX_LINES,
+    MAX_MESSAGES_PER_HOUR,
     TESTED_COMMIT_URL,
     VERSION,
 )
@@ -99,6 +101,7 @@ class Mechanic:
         self._lock = asyncio.Lock()
         self._heard_claude = time.monotonic()
         self._claude_silent = False
+        self._message_times: deque[float] = deque()
         self._installed: str | None = None
         self._update_failed: str | None = None
 
@@ -168,6 +171,25 @@ class Mechanic:
         if token and chat and await async_send_telegram(self.hass, token, chat, text):
             return
         persistent_notification.async_create(self.hass, text, "AI Mechanic")
+
+    async def async_automation_message(self, text: str) -> None:
+        """Send a message for an automation. No AI is involved."""
+        if not (text := text.strip()):
+            return
+        now = time.monotonic()
+        times = self._message_times
+        while times and now - times[0] > 3600:
+            times.popleft()
+        if len(times) >= MAX_MESSAGES_PER_HOUR:
+            _LOGGER.warning("Too many messages from automations, this one was skipped")
+            return
+        times.append(now)
+        if len(times) == MAX_MESSAGES_PER_HOUR:
+            text += (
+                "\n⚠️ That's 20 messages from automations within an hour, so I'll "
+                "skip some now. One of them may trigger too often."
+            )
+        await self.async_tell(text)
 
     # Scanning
 
@@ -374,13 +396,17 @@ class Mechanic:
         await self._save()
 
     async def async_undo(self) -> str:
-        """Undo the last automation change or published card."""
+        """Undo the last change to an automation or dashboard."""
         if not (saved := self._data["undo"]):
             raise fixes.FixError("There is nothing to undo.")
         if saved.get("kind") == "card":
             await dashboards.async_unpublish(self.hass, saved)
             await self.async_changed(None)
             return "The card is off that dashboard again."
+        if saved.get("kind") == "automation":
+            await fixes._remove(self.hass, saved["id"])  # noqa: SLF001
+            await self.async_changed(None)
+            return "The new automation is gone again."
         await fixes.undo(self.hass, saved)
         await self.async_changed(None)
         return "The previous version is back."

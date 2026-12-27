@@ -3,6 +3,10 @@
 from .const import VERSION
 
 CHANGES: dict[str, list[str]] = {
+    "0.7.0": [
+        "Ask me to tell you about something, such as a finished washing machine. "
+        "I make an automation once, and Home Assistant sends the messages without AI.",
+    ],
     "0.6.0": [
         "Ask me for a dashboard card. I put it in the Experiments dashboard, "
         "and publish it where you want once you like it.",

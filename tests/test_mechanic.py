@@ -1,5 +1,6 @@
 """Tests for AI Mechanic."""
 
+import json
 import logging
 import sys
 from unittest.mock import patch
@@ -225,7 +226,7 @@ async def test_mcp_basics(hass, mechanic, hass_client_no_auth):
     init = await (await rpc(client, "initialize", {"protocolVersion": "2025-06-18"})).json()
     assert init["result"]["protocolVersion"] == "2025-06-18"
     names = {t["name"] for t in (await (await rpc(client, "tools/list")).json())["result"]["tools"]}
-    assert "update_automation" in names and len(names) == 22
+    assert "update_automation" in names and len(names) == 25
     assert (await tool(client, "scan"))[0] == "No problems."
     assert (await tool(client, "details", number=4))[1]
     assert (await tool(client, "nope"))[1]
@@ -592,7 +593,6 @@ async def test_bad_update_keeps_old_version(hass, mechanic, aioclient_mock, hass
 
 
 def test_versions_match():
-    import json
     from pathlib import Path
 
     from custom_components.ai_mechanic.const import VERSION
@@ -713,3 +713,75 @@ async def test_changelog_once_in_daily_report(hass, mechanic, aioclient_mock):
     assert CHANGES["0.4.0"][0] not in text
     assert await mechanic.async_report() is None
     assert changes_since(None) == CHANGES[VERSION]
+
+
+NEW = {
+    "alias": "Washing machine done",
+    "triggers": [{"trigger": "state", "entity_id": "binary_sensor.hall_motion", "to": "on"}],
+    "actions": [{"action": "ai_mechanic.send_message", "data": {"message": "Hall is {{ states('light.hall') }}."}}],
+}
+
+
+async def test_new_automation_reports_without_ai(hass, mechanic, automations, aioclient_mock, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    before = yaml.safe_load(automations.read_text())
+    with await _use_files(automations):
+        text, failed = await tool(client, "create_automation", summary="x", config=NEW)
+        assert not failed, text
+        saved = yaml.safe_load(automations.read_text())
+        assert saved[:2] == before and saved[2]["id"].startswith("ai_mechanic_")
+        assert "Washing machine done" in (await tool(client, "my_automations"))[0]
+        hass.states.async_set("binary_sensor.hall_motion", "on")
+        await hass.async_block_till_done()
+        assert sent(aioclient_mock) == ["Hall is off."]
+        assert not (await tool(client, "undo"))[1]
+        assert yaml.safe_load(automations.read_text()) == before
+        assert (await tool(client, "my_automations"))[0] == "[]"
+        # Remove works for its own automations only
+        await tool(client, "create_automation", summary="x", config=NEW)
+        text, failed = await tool(client, "remove_automation", entity_id="automation.hall_lights")
+        assert failed and "only remove automations that I made" in text
+        own = json.loads((await tool(client, "my_automations"))[0])[0]["entity_id"]
+        assert not (await tool(client, "remove_automation", entity_id=own))[1]
+    assert yaml.safe_load(automations.read_text()) == before
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"alias": ""},
+        {"triggers": []},
+        {"triggers": [{"trigger": "state", "entity_id": "sensor.nope"}]},
+        {"triggers": 5},
+        {"actions": [{"action": "lock.unlock", "target": {"entity_id": "lock.front"}}]},
+        {"actions": [{"action": "shell_command.x"}]},
+        {"actions": [{"action": "ai_mechanic.send_message_x"}]},
+        {"actions": [{"nonsense": 1}]},
+    ],
+)
+async def test_bad_new_automation_is_refused(hass, mechanic, automations, hass_client_no_auth, change):
+    client = await hass_client_no_auth()
+    before = automations.read_text()
+    assert (await tool(client, "create_automation", summary="x", config={**NEW, **change}))[1]
+    assert automations.read_text() == before
+
+
+async def test_automation_that_does_not_load_is_taken_out(hass, mechanic, automations):
+    before = yaml.safe_load(automations.read_text())
+    with patch(  # as if configuration.yaml doesn't include automations.yaml
+        "homeassistant.config.load_yaml_config_file", side_effect=lambda *a, **k: {}
+    ), pytest.raises(fixes.FixError, match="taken out"):
+        await fixes.create_automation(hass, NEW)
+    assert yaml.safe_load(automations.read_text()) == before
+
+
+async def test_automation_messages_are_limited(hass, mechanic, aioclient_mock):
+    for n in range(30):
+        await hass.services.async_call(DOMAIN, "send_message", {"message": str(n)}, blocking=True)
+    texts = sent(aioclient_mock)
+    assert len(texts) == 20 and "20 messages" in texts[-1] and "20 messages" not in texts[-2]
+    mechanic._message_times.clear()
+    await hass.services.async_call(DOMAIN, "send_message", {"message": "again"}, blocking=True)
+    assert sent(aioclient_mock)[-1] == "again"
+    await hass.config_entries.async_unload(mechanic.entry.entry_id)
+    assert not hass.services.has_service(DOMAIN, "send_message")
