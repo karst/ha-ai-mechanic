@@ -18,7 +18,7 @@ import voluptuous as vol
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from . import dashboards, fixes, yaml_files
+from . import containers, dashboards, fixes, yaml_files
 from .changelog import CHANGES
 from .const import CONF_KEY, MAX_LINES, VERSION
 from .mechanic import Mechanic
@@ -159,6 +159,13 @@ TOOLS = [
         "remove_automation",
         "Remove an automation that was made with create_automation.",
         AUTOMATION,
+    ),
+    _tool(
+        "list_containers",
+        "List all Docker containers with their state, health, restarts, uptime and "
+        "image, and whether Monitor Docker watches them. Read-only.",
+        {},
+        True,
     ),
     _tool(
         "list_yaml",
@@ -380,6 +387,8 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
     if name == "remove_automation":
         await fixes.remove_automation(hass, args["entity_id"])
         return "Removed."
+    if name == "list_containers":
+        return _json(await containers.async_overview(hass))
     if name in ("list_yaml", "read_yaml"):
         root = Path(hass.config.config_dir).resolve()
         if name == "list_yaml":

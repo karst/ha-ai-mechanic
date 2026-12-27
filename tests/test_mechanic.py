@@ -1,5 +1,6 @@
 """Tests for AI Mechanic."""
 
+from datetime import timedelta
 import json
 import logging
 import sys
@@ -24,6 +25,7 @@ from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 KEY = "test-key"
 API = "https://api.telegram.org/botT/sendMessage"
@@ -226,7 +228,7 @@ async def test_mcp_basics(hass, mechanic, hass_client_no_auth):
     init = await (await rpc(client, "initialize", {"protocolVersion": "2025-06-18"})).json()
     assert init["result"]["protocolVersion"] == "2025-06-18"
     names = {t["name"] for t in (await (await rpc(client, "tools/list")).json())["result"]["tools"]}
-    assert "update_automation" in names and len(names) == 33
+    assert "update_automation" in names and len(names) == 34
     assert (await tool(client, "scan"))[0] == "No problems."
     assert (await tool(client, "details", number=4))[1]
     assert (await tool(client, "nope"))[1]
@@ -1065,3 +1067,86 @@ async def test_linux_status_and_update_on_request(hass, mechanic, aioclient_mock
     await beat(version=VERSION)
     assert sent(aioclient_mock) == [f"✅ My Linux side is on {VERSION} too."]
     assert "already" in (await tool(client, "update_linux"))[0]
+
+
+@pytest.fixture
+async def docker(hass, config, socket_enabled):
+    """A stand-in for Docker, with secrets in all the usual places."""
+    from aiohttp import web
+
+    def item(n, name, **more):
+        return {
+            "Id": f"{n:064x}", "Names": [f"/{name}"], "Image": f"repo/{name}:1.2", "State": "running",
+            "Command": "run --token SECRET", "Labels": {"com.docker.compose.project": "home", "x": "SECRET"},
+            "Mounts": [{"Source": "/SECRET"}], "Status": "Up SECRET", **more,
+        }
+
+    items = [
+        item(1, "glances"), item(2, "ytm-pot"), item(3, "cloudflared"), item(4, "bazarr", State="exited"),
+        item(5, "SECRET=x y", Image="repo --password SECRET", Labels={"com.docker.compose.project": "a SECRET"}, State="SECRET"),
+    ]
+    calls = []
+
+    async def everything(request):
+        calls.append((request.method, request.path_qs))
+        if request.path == "/containers/json":
+            return web.json_response(items)
+        n = int(request.path.split("/")[2], 16)
+        if n == 3:
+            return web.Response(status=500, text="SECRET")
+        return web.json_response({
+            "RestartCount": 7, "Args": ["SECRET"], "Config": {"Env": ["K=SECRET"], "Cmd": ["SECRET"]},
+            "State": {"StartedAt": (dt_util.utcnow() - timedelta(days=3)).isoformat(), "Error": "SECRET",
+                      "Health": {"Status": "unhealthy" if n == 2 else "healthy", "Log": [{"Output": "SECRET"}]}},
+        })
+
+    app = web.Application()
+    app.router.add_route("*", "/{tail:.*}", everything)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    (config / FILE).write_text(
+        f"monitor_docker:\n  - name: Docker\n    url: tcp://127.0.0.1:{port}\n    containers:\n      - glances\n      - bazarr\n      - ytm-pot-provider\n"
+    )
+    yield calls
+    await runner.cleanup()
+
+
+async def test_containers_without_secrets(hass, docker, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    text, failed = await tool(client, "list_containers")
+    assert not failed, text
+    assert "SECRET" not in text
+    data = json.loads(text)
+    assert (data["total"], data["running"]) == (5, 3)
+    assert data["need_attention"][:1] and set(data["need_attention"]) == {"ytm-pot", "bazarr", "(unusual name)"}
+    assert set(data["not_monitored"]) == {"ytm-pot", "cloudflared", "(unusual name)"}
+    assert data["in_monitor_docker_but_not_found"] == ["ytm-pot-provider"]
+    by_name = {c["name"]: c for c in data["containers"]}
+    assert by_name["glances"] == {
+        "name": "glances", "project": "home", "image": "repo/glances:1.2", "state": "running",
+        "health": "healthy", "restarts": 7, "uptime": "3 days", "monitored": True,
+    }
+    assert by_name["cloudflared"]["health"] == "unknown"
+    allowed = {"name", "project", "image", "state", "health", "restarts", "uptime", "monitored"}
+    assert all(set(c) <= allowed for c in data["containers"])
+    assert {m for m, _ in docker} == {"GET"}
+
+
+async def test_containers_when_docker_is_away(hass, config, hass_client_no_auth, socket_enabled):
+    client = await hass_client_no_auth()
+    for url in ("unix:///nope.sock", "https://x:1", "http://u:SECRET@x:1", "ftp://SECRET"):
+        (config / FILE).write_text(f"monitor_docker:\n  - url: {url}\n")
+        text, failed = await tool(client, "list_containers")
+        assert failed and "SECRET" not in text, text
+
+
+def test_containers_code_only_reads():
+    from pathlib import Path
+
+    code = (Path(__file__).parent.parent / "custom_components/ai_mechanic/containers.py").read_text()
+    assert code.count("session.get(") == 2
+    assert not any(f"session.{m}" in code for m in ("post", "put", "delete", "request", "ws_connect"))
+    assert "_LOGGER" not in code

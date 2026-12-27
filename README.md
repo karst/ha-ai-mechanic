@@ -76,6 +76,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - **calibrate the living room valve**: use a maintenance control the device offers in Home Assistant
 - **tell me when the washing machine is done**: Claude makes an automation once, and Home Assistant messages you from then on without AI
 - **what do you watch for me?**: see those automations, and remove one
+- **are all my containers healthy?**: see what needs attention and what isn't monitored yet
 - **add Syncthing to my docker monitor**: Claude edits the right YAML file
 - **make a card with the living room temperature and lights**: see it in the Experiments dashboard first
 - **make it a graph**: change that card
@@ -90,6 +91,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 ## Safety
 - Claude gets its own key, which only opens the AI Mechanic tools. It has no Home Assistant login, and can't use the terminal on your Linux machine. The only files it can open without asking are the photos and files you send it in Telegram, and your keys are blocked.
 - Home Assistant enforces the off-limits list, whatever Claude tries. It refuses to change any automation that involves a lock or alarm, so fix those by hand.
+- For the container overview, Home Assistant uses the Docker access that you already gave to Monitor Docker. It only reads, and Claude only gets names, projects, images, state, health, restarts and uptime. Commands, environment variables, labels, mounts and logs are never passed on.
 - YAML edits keep your comments and folders. Home Assistant checks every change, and a file that causes a mistake is put back. Copies of the last 30 versions are in `ai_mechanic_backups`. Claude never sees `secrets.yaml`, and passwords written in other files are hidden. The sections `homeassistant`, `http`, `frontend`, `shell_command` and similar are off limits.
 - An automation change is checked first, and the old version is kept for **undo**. An update only starts after a backup.
 - Only allow yourself in Telegram: anyone on the allowlist can approve fixes.

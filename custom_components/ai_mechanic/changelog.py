@@ -3,6 +3,10 @@
 from .const import VERSION
 
 CHANGES: dict[str, list[str]] = {
+    "0.13.0": [
+        "I can check all your Docker containers, and see which ones aren't "
+        "monitored yet. I never see their passwords or settings.",
+    ],
     "0.12.0": [
         "You can tell me to update my Linux side, and I no longer call it old "
         "when it just hasn't reported yet.",
