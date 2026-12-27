@@ -19,6 +19,13 @@ answer="$(printf 'header = "Authorization: Bearer %s"\n' "$AI_MECHANIC_KEY" |
 theirs="$(sed -nE 's/.*"version": *"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' <<< "$answer")"
 [ -n "$theirs" ] || exit 0
 
+# The user asked for it in Telegram, so don't wait for a quiet moment.
+if grep -qE '"update_now": *true' <<< "$answer"; then
+  touch "$base/update-now"
+  systemctl --user start --no-block ai-mechanic-update.service
+  exit 0
+fi
+
 # Home Assistant is ahead: fetch the newest tested version now.
 if [ "$theirs" != "$ours" ] && [ "$(printf '%s\n%s\n' "$ours" "$theirs" | sort -V | tail -1)" = "$theirs" ]; then
   systemctl --user start --no-block ai-mechanic-update.service

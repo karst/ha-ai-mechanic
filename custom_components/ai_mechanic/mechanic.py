@@ -82,6 +82,16 @@ def format_list(problems: list[Problem], heading: str) -> str:
     return "\n".join(lines)
 
 
+REPORT_EXPECTED_WITHIN = 720  # it reports every 5 minutes
+NOT_IN_BACKGROUND = (
+    "Claude is probably running in a window that was opened by hand. Someone has to "
+    "type /exit there, and then run on the Linux machine: "
+    "cd ~/ha-ai-mechanic && git pull && linux/update.sh && "
+    "systemctl --user enable --now ai-mechanic.service ai-mechanic-heartbeat.timer "
+    "ai-mechanic-refresh.timer ai-mechanic-update.timer"
+)
+
+
 def parse_version(value: Any) -> tuple[int, ...] | None:
     """Return a version such as 0.9.0 as numbers."""
     if isinstance(value, str) and re.fullmatch(r"\d{1,4}(\.\d{1,4}){2}", value):
@@ -114,7 +124,9 @@ class Mechanic:
         self._installed: str | None = None
         self._update_failed: str | None = None
         self._updating_self = False
-        self.claude_version: str | None = None
+        self._started = time.monotonic()
+        self._last_beat: float | None = None
+        self._linux_update: str | None = None  # None, "asked" or "sent"
         self._pulled_for: str | None = None
         self._out_of_sync_since: float | None = None
         self._out_of_sync_told = False
@@ -135,6 +147,7 @@ class Mechanic:
             "ignored": [],
             "restarting": False,
             "requests": [],
+            "claude_version": None,
             **(stored or {}),
         }
         # Someone who has just installed this doesn't need the history.
@@ -343,8 +356,59 @@ class Mechanic:
         for message in messages:
             await self.async_tell(message)
 
-    async def async_heartbeat(self, body: dict[str, Any]) -> None:
-        """Claude's machine says it's alive, and which version it has."""
+    @property
+    def claude_version(self) -> str | None:
+        """Return the last version that Claude's side reported."""
+        return self._data["claude_version"]
+
+    def _reports(self) -> bool:
+        """Return whether Claude's side has reported recently."""
+        return (
+            self._last_beat is not None
+            and time.monotonic() - self._last_beat < REPORT_EXPECTED_WITHIN
+        )
+
+    @property
+    def claude_status(self) -> str:
+        """Say which version Claude's side has, and how sure that is."""
+        if self._reports():
+            return self.claude_version or "older than 0.9.0"
+        last = f"last known version {self.claude_version}"
+        if time.monotonic() - self._started < REPORT_EXPECTED_WITHIN:
+            return (
+                f"not known yet ({last if self.claude_version else 'none known'}). It "
+                "reports every 5 minutes and hasn't since I started. That doesn't "
+                "mean it's old: check again in a few minutes"
+            )
+        return (
+            f"doesn't report ({last if self.claude_version else 'none known'}). "
+            f"{NOT_IN_BACKGROUND}"
+        )
+
+    async def async_update_linux(self) -> str:
+        """Ask Claude's side to update with its next report."""
+        if not self._reports():
+            if time.monotonic() - self._started < REPORT_EXPECTED_WITHIN:
+                raise fixes.FixError(
+                    "The Linux side hasn't reported yet since I started. "
+                    "Try again in 5 minutes."
+                )
+            raise fixes.FixError(f"I can't reach the Linux side. {NOT_IN_BACKGROUND}")
+        if self.claude_version == VERSION:
+            return f"The Linux side already has the newest version, {VERSION}."
+        self._linux_update = "asked"
+        return (
+            "Asked. The Linux side starts updating within 5 minutes. Claude restarts "
+            "for it, so it can miss messages for about a minute. Home Assistant "
+            "sends a message when it's done."
+        )
+
+    async def async_heartbeat(self, body: dict[str, Any]) -> bool:
+        """Claude's machine says it's alive, and which version it has.
+
+        Returns whether it should update right now.
+        """
+        self._last_beat = time.monotonic()
         self._heard_claude = time.monotonic()
         if not self._data["seen_claude"]:
             self._data["seen_claude"] = True
@@ -353,6 +417,15 @@ class Mechanic:
             self._claude_silent = False
             await self.async_tell("✅ Claude is back.")
         await self._compare_versions(body)
+        if self.claude_version == VERSION:
+            if self._linux_update:
+                self._linux_update = None
+                await self.async_tell(f"✅ My Linux side is on {VERSION} too.")
+            return False
+        if self._linux_update == "asked":
+            self._linux_update = "sent"
+            return True
+        return False
 
     async def _compare_versions(self, body: dict[str, Any]) -> None:
         """Update right away if Claude's side is ahead.
@@ -362,7 +435,10 @@ class Mechanic:
         to install: both only take the tested version from GitHub.
         """
         theirs = parse_version(body.get("version"))
-        self.claude_version = body["version"] if theirs else None
+        version = body["version"] if theirs else None
+        if version != self._data["claude_version"]:
+            self._data["claude_version"] = version
+            await self._save()
         ours = parse_version(VERSION)
         if theirs == ours:
             self._out_of_sync_since = None

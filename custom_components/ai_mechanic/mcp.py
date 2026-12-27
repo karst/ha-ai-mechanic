@@ -296,6 +296,11 @@ TOOLS = [
         {},
         True,
     ),
+    _tool(
+        "update_linux",
+        "Update Claude's own side on the Linux machine to the newest tested version.",
+        {},
+    ),
     _tool("changelog", "What changed in AI Mechanic, and which version each side runs.", {}, True),
     _tool("undo", "Undo the last change to an automation, dashboard or YAML file.", {}),
 ]
@@ -440,11 +445,13 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
         return request["text"]
     if name == "ability_requests":
         return _json(mechanic.requests) if mechanic.requests else "There are none."
+    if name == "update_linux":
+        return await mechanic.async_update_linux()
     if name == "changelog":
         return _json(
             {
                 "home_assistant_side": VERSION,
-                "claude_side": mechanic.claude_version or "unknown, before 0.9.0",
+                "claude_side": mechanic.claude_status,
                 "changes": CHANGES,
             }
         )
@@ -480,8 +487,12 @@ async def async_handle(
             body = await request.json()
         except ValueError:
             body = None  # versions before 0.9.0 send nothing
-        await mechanic.async_heartbeat(body if isinstance(body, dict) else {})
-        return web.json_response({"ok": True, "version": VERSION})
+        update_now = await mechanic.async_heartbeat(
+            body if isinstance(body, dict) else {}
+        )
+        return web.json_response(
+            {"ok": True, "version": VERSION, "update_now": update_now}
+        )
 
     try:
         message = await request.json()

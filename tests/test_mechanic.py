@@ -226,7 +226,7 @@ async def test_mcp_basics(hass, mechanic, hass_client_no_auth):
     init = await (await rpc(client, "initialize", {"protocolVersion": "2025-06-18"})).json()
     assert init["result"]["protocolVersion"] == "2025-06-18"
     names = {t["name"] for t in (await (await rpc(client, "tools/list")).json())["result"]["tools"]}
-    assert "update_automation" in names and len(names) == 32
+    assert "update_automation" in names and len(names) == 33
     assert (await tool(client, "scan"))[0] == "No problems."
     assert (await tool(client, "details", number=4))[1]
     assert (await tool(client, "nope"))[1]
@@ -1026,3 +1026,42 @@ async def test_request_for_missing_ability(hass, mechanic, hass_client_no_auth):
         await tool(client, "request_ability", **{**ask, "goal": f"Goal {n}"})
     assert len(json.loads((await tool(client, "ability_requests"))[0])) == 10
     assert (await tool(client, "request_ability", goal="", stopped_by="", needs=""))[1]
+
+
+async def test_linux_status_and_update_on_request(hass, mechanic, aioclient_mock, hass_client_no_auth):
+    from custom_components.ai_mechanic.const import VERSION
+
+    client = await hass_client_no_auth()
+
+    async def side():
+        return json.loads((await tool(client, "changelog"))[0])["claude_side"]
+
+    async def beat(**body):
+        r = await client.post("/api/ai_mechanic/heartbeat", json=body, headers={"Authorization": f"Bearer {KEY}"})
+        return (await r.json())["update_now"]
+
+    # Just started: unknown isn't old
+    assert "not known yet" in await side()
+    assert "Try again in 5 minutes" in (await tool(client, "update_linux"))[0]
+    assert await beat() is False
+    assert await side() == "older than 0.9.0"
+    await beat(version="0.9.0")
+    assert await side() == "0.9.0"
+    # The last version is remembered when this side updates itself
+    await hass.config_entries.async_reload(mechanic.entry.entry_id)
+    mechanic = hass.data[DOMAIN]
+    assert "last known version 0.9.0" in await side()
+    # Silent for a long time
+    mechanic._started -= 5000
+    text, failed = await tool(client, "update_linux")
+    assert failed and "/exit" in text and "/exit" in await side()
+    # Asked for: passed on once, and confirmed when it's done
+    assert await beat(version="0.9.0") is False
+    assert not (await tool(client, "update_linux"))[1]
+    assert await beat(version="0.9.0") is True
+    assert await beat(version="0.9.0") is False
+    assert not sent(aioclient_mock)
+    assert await beat(version=VERSION) is False
+    await beat(version=VERSION)
+    assert sent(aioclient_mock) == [f"✅ My Linux side is on {VERSION} too."]
+    assert "already" in (await tool(client, "update_linux"))[0]

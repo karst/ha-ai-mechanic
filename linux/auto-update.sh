@@ -3,10 +3,14 @@
 set -euo pipefail
 
 main() {
-  local base="$HOME/ai-mechanic" new release
+  local base="$HOME/ai-mechanic" new release asked=no
   # shellcheck disable=SC1091
   . "$HOME/.config/ai-mechanic/env"
-  [ "${AI_MECHANIC_AUTO_UPDATE:-yes}" != "no" ] || return 0
+  if [ -e "$base/update-now" ]; then
+    asked=yes
+    rm -f "$base/update-now"
+  fi
+  [ "$asked" = yes ] || [ "${AI_MECHANIC_AUTO_UPDATE:-yes}" != "no" ] || return 0
 
   if [ ! -d "$base/source/.git" ]; then
     git init -q "$base/source"
@@ -22,7 +26,7 @@ main() {
   fi
 
   # Don't cut off a conversation: wait until it has been quiet for 10 minutes.
-  if ! bash "$base/quiet.sh"; then
+  if [ "$asked" = no ] && ! bash "$base/quiet.sh"; then
     echo "In use, trying again later."
     return 0
   fi
