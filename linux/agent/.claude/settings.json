@@ -13,6 +13,8 @@
       "mcp__mechanic__experiments",
       "mcp__mechanic__try_card",
       "mcp__mechanic__list_dashboards",
+      "mcp__mechanic__read_view",
+      "Read(~/.claude/channels/telegram/inbox/**)",
       "mcp__mechanic__changelog",
       "mcp__mechanic__my_automations",
       "mcp__mechanic__ignored",
@@ -20,7 +22,8 @@
       "mcp__mechanic__unignore",
       "mcp__plugin_telegram_telegram__reply",
       "mcp__plugin_telegram_telegram__react",
-      "mcp__plugin_telegram_telegram__edit_message"
+      "mcp__plugin_telegram_telegram__edit_message",
+      "mcp__plugin_telegram_telegram__download_attachment"
     ],
     "ask": [
       "mcp__mechanic__replace_entity",
@@ -37,7 +40,12 @@
     ],
     "deny": [
       "Bash",
-      "Read",
+      "Read(~/.config/**)",
+      "Read(~/.ssh/**)",
+      "Read(~/.claude/.credentials.json)",
+      "Read(~/.claude/channels/telegram/.env)",
+      "Read(~/.claude/channels/telegram/access.json)",
+      "Read(**/.env)",
       "Edit",
       "Write",
       "NotebookEdit",
@@ -46,8 +54,7 @@
       "WebFetch",
       "WebSearch",
       "Agent",
-      "CronCreate",
-      "mcp__plugin_telegram_telegram__download_attachment"
+      "CronCreate"
     ]
   }
 }

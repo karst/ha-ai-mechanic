@@ -195,8 +195,19 @@ TOOLS = [
         True,
     ),
     _tool(
+        "read_view",
+        "Read the cards of one view of a dashboard, numbered.",
+        {
+            "dashboard": {"type": "string", "description": "From list_dashboards"},
+            "view": {"type": "integer", "description": "From list_dashboards"},
+        },
+        True,
+        {"card": {"type": "integer", "description": "Only this card"}},
+    ),
+    _tool(
         "publish_card",
-        "Copy a card from the Experiments dashboard to one of the user's dashboards.",
+        "Copy a card from the Experiments dashboard to one of the user's dashboards, "
+        "as a new card or in place of an existing one.",
         {
             "summary": {
                 "type": "string",
@@ -206,10 +217,20 @@ TOOLS = [
             "dashboard": {"type": "string", "description": "From list_dashboards"},
             "view": {"type": "integer", "description": "From list_dashboards"},
         },
+        optional={
+            "replace": {
+                "type": "integer",
+                "description": "Number of the existing card to replace, from read_view",
+            }
+        },
     ),
     _tool("changelog", "What changed in AI Mechanic in recent versions.", {}, True),
     _tool("undo", "Undo the last change to an automation or dashboard.", {}),
 ]
+
+
+def _optional_int(args: dict, key: str) -> int | None:
+    return None if args.get(key) is None else int(args[key])
 
 
 def _json(value: Any) -> str:
@@ -287,23 +308,35 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
     if name == "experiments":
         return _json(await mechanic.experiments.async_list())
     if name == "try_card":
-        replace = args.get("replace")
         return await mechanic.experiments.async_try(
-            str(args["title"]), args["card"], None if replace is None else int(replace)
+            str(args["title"]), args["card"], _optional_int(args, "replace")
         )
     if name == "remove_card":
         return await mechanic.experiments.async_remove(int(args["number"]))
     if name == "list_dashboards":
         return _json(await dashboards.async_list_dashboards(hass))
+    if name == "read_view":
+        return _json(
+            await dashboards.async_read_view(
+                hass,
+                str(args["dashboard"]),
+                int(args["view"]),
+                _optional_int(args, "card"),
+            )
+        )
     if name == "publish_card":
         card = await mechanic.experiments.async_get(int(args["number"]))
         undo = await dashboards.async_publish(
-            hass, card, str(args["dashboard"]), int(args["view"])
+            hass,
+            card,
+            str(args["dashboard"]),
+            int(args["view"]),
+            _optional_int(args, "replace"),
         )
         await mechanic.async_changed(undo)
         return "The card is on that dashboard. It can be undone."
     if name == "changelog":
-        return _json(dict(list(CHANGES.items())[:3]))
+        return _json(CHANGES)
     if name == "ignore":
         return await mechanic.async_ignore(str(args["what"]), str(args["text"]))
     if name == "ignored":

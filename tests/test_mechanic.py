@@ -226,7 +226,7 @@ async def test_mcp_basics(hass, mechanic, hass_client_no_auth):
     init = await (await rpc(client, "initialize", {"protocolVersion": "2025-06-18"})).json()
     assert init["result"]["protocolVersion"] == "2025-06-18"
     names = {t["name"] for t in (await (await rpc(client, "tools/list")).json())["result"]["tools"]}
-    assert "update_automation" in names and len(names) == 25
+    assert "update_automation" in names and len(names) == 26
     assert (await tool(client, "scan"))[0] == "No problems."
     assert (await tool(client, "details", number=4))[1]
     assert (await tool(client, "nope"))[1]
@@ -709,8 +709,10 @@ async def test_changelog_once_in_daily_report(hass, mechanic, aioclient_mock):
     assert await mechanic.async_report() is None  # new installation
     mechanic._data["told_version"] = "0.4.0"
     text = await mechanic.async_report()
-    assert text.startswith("🆕 New in AI Mechanic:\n• ") and CHANGES["0.5.0"][0] in text
-    assert CHANGES["0.4.0"][0] not in text
+    assert text.startswith("🆕 New in AI Mechanic:\n• ") and "more. Ask me" in text
+    assert len(text.splitlines()) == 7
+    everything = changes_since("0.4.0")
+    assert CHANGES["0.5.0"][0] in everything and CHANGES["0.4.0"][0] not in everything
     assert await mechanic.async_report() is None
     assert changes_since(None) == CHANGES[VERSION]
 
@@ -785,3 +787,38 @@ async def test_automation_messages_are_limited(hass, mechanic, aioclient_mock):
     assert sent(aioclient_mock)[-1] == "again"
     await hass.config_entries.async_unload(mechanic.entry.entry_id)
     assert not hass.services.has_service(DOMAIN, "send_message")
+
+
+async def test_read_and_replace_existing_card(hass, boards, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    old = {"type": "entities", "title": "Containers", "entities": ["sensor.gone"]}
+    locks = {"type": "tile", "entity": "lock.front"}
+    await boards["my-phone"].async_save(
+        {"views": [{"title": "Resources", "type": "sections", "sections": [{"cards": [{"type": "heading"}, old]}, {"cards": [locks]}]}]}
+    )
+    before = json.loads(json.dumps(await boards["my-phone"].async_load(False)))
+    view = {"dashboard": "my-phone", "view": 1}
+    cards = json.loads((await tool(client, "read_view", **view))[0])["cards"]
+    assert [c["card"] for c in cards] == [1, 2, 3] and cards[1]["config"] == old
+    assert json.loads((await tool(client, "read_view", card=2, **view))[0])["config"] == old
+    for wrong in ({"view": 5}, {"card": 9}, {"dashboard": "un-touched"}, {"dashboard": "nope"}):
+        assert (await tool(client, "read_view", **{**view, **wrong}))[1], wrong
+
+    await tool(client, "try_card", title="Better", card=CARD)
+    publish = {"summary": "x", "number": 1, **view}
+    assert (await tool(client, "publish_card", replace=3, **publish))[1]  # has a lock
+    assert (await tool(client, "publish_card", replace=9, **publish))[1]
+    assert await boards["my-phone"].async_load(False) == before
+    assert not (await tool(client, "publish_card", replace=2, **publish))[1]
+    sections = (await boards["my-phone"].async_load(False))["views"][0]["sections"]
+    assert sections[0]["cards"][1] == CARD and len(sections) == 2
+    assert not (await tool(client, "undo"))[1]
+    assert await boards["my-phone"].async_load(False) == before
+
+
+async def test_big_view_is_shortened(hass, boards, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    cards = [{"type": "markdown", "title": f"T{i}", "content": "x" * 1000} for i in range(50)]
+    await boards["my-phone"].async_save({"views": [{"cards": cards}]})
+    text, _ = await tool(client, "read_view", dashboard="my-phone", view=1)
+    assert len(text) < 5000 and "T49" in text and "Shortened" in text

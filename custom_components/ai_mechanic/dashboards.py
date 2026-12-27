@@ -31,6 +31,7 @@ ICON = "mdi:flask-outline"
 DEFAULT = "default"
 MAX_EXPERIMENTS = 20
 MAX_SIZE = 20_000
+MAX_VIEW_SIZE = 30_000
 ENTITY_ID = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 ENTITY_KEYS = {"entity", "entities", "entity_id", "camera_image"}
 PRIVATE_DOMAINS = {"person", "device_tracker", *PROTECTED_DOMAINS}
@@ -289,6 +290,52 @@ async def _describe(key: str | None, board: LovelaceConfig) -> Json:
     }
 
 
+def _slots(view: Json) -> list[tuple[list[Json], int]]:
+    """Return where each card of a view is, in the order they are shown."""
+    holders = [*(view.get("sections") or []), view]
+    return [
+        (cards, index)
+        for holder in holders
+        if isinstance(cards := holder.get("cards"), list)
+        for index in range(len(cards))
+    ]
+
+
+async def async_read_view(
+    hass: HomeAssistant, dashboard: str, view_number: int, card: int | None
+) -> Json:
+    """Return the cards of a view, or one of them."""
+    board = _find_board(hass, dashboard)
+    try:
+        views = (await board.async_load(False)).get("views") or []
+    except ConfigNotFound:
+        views = []
+    if not 1 <= view_number <= len(views):
+        raise FixError("There is no such view. Use list_dashboards.")
+    view = views[view_number - 1]
+    slots = _slots(view)
+    if card is not None:
+        if not 1 <= card <= len(slots):
+            raise FixError("There is no card with that number in this view.")
+        cards, index = slots[card - 1]
+        return {"card": card, "config": cards[index]}
+    found = [{"card": n, "config": c[i]} for n, (c, i) in enumerate(slots, 1)]
+    if len(json.dumps(found, default=str)) > MAX_VIEW_SIZE:
+        found = [
+            {
+                "card": f["card"],
+                "type": f["config"].get("type"),
+                "title": f["config"].get("title")
+                or f["config"].get("name")
+                or f["config"].get("heading")
+                or f["config"].get("entity"),
+            }
+            for f in found
+        ]
+        return {"cards": found, "note": "Shortened. Ask for one card to see all of it."}
+    return {"cards": found}
+
+
 def _can_add(view: Json) -> bool:
     return "strategy" not in view and view.get("type") != "panel"
 
@@ -314,9 +361,13 @@ def _find_board(hass: HomeAssistant, dashboard: str) -> LovelaceConfig:
 
 
 async def async_publish(
-    hass: HomeAssistant, card: Json, dashboard: str, view_number: int
+    hass: HomeAssistant,
+    card: Json,
+    dashboard: str,
+    view_number: int,
+    replace: int | None = None,
 ) -> Json:
-    """Add a card to a dashboard. Returns what is needed to undo it."""
+    """Add or replace a card. Returns what is needed to undo it."""
     check_card(hass, card)
     board = _find_board(hass, dashboard)
     info = await _describe(None if dashboard == DEFAULT else dashboard, board)
@@ -327,6 +378,17 @@ async def async_publish(
     if not 1 <= view_number <= len(views) or not _can_add(views[view_number - 1]):
         raise FixError("A card can't be added to that view. Use list_dashboards.")
     view = views[view_number - 1]
+    if replace is not None:
+        slots = _slots(view)
+        if not 1 <= replace <= len(slots):
+            raise FixError("There is no card with that number in this view.")
+        cards, index = slots[replace - 1]
+        old = cards[index]
+        if PROTECTED.search(json.dumps(old, ensure_ascii=False, default=str)):
+            raise FixError("The current card has a lock or alarm, which is off limits.")
+        cards[index] = card
+        await board.async_save(config)
+        return {"kind": "card", "dashboard": dashboard, "card": card, "old": old}
     if view.get("type") == "sections" or "sections" in view:
         view.setdefault("sections", []).append({"type": "grid", "cards": [card]})
     else:
@@ -336,7 +398,7 @@ async def async_publish(
 
 
 async def async_unpublish(hass: HomeAssistant, saved: Json) -> None:
-    """Take a published card off again, and leave everything else alone."""
+    """Undo async_publish, and leave everything else alone."""
     board = _find_board(hass, saved["dashboard"])
     config = deepcopy(await board.async_load(False))
     for view in reversed(config.get("views", [])):
@@ -346,6 +408,10 @@ async def async_unpublish(hass: HomeAssistant, saved: Json) -> None:
             for index in range(len(cards) - 1, -1, -1):
                 if cards[index] != saved["card"]:
                     continue
+                if "old" in saved:
+                    cards[index] = saved["old"]
+                    await board.async_save(config)
+                    return
                 cards.pop(index)
                 if not cards and holder is not view:
                     view["sections"] = [s for s in sections if s is not holder]

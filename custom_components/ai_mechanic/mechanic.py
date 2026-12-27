@@ -254,6 +254,8 @@ class Mechanic:
                 if news:
                     parts.append("🆕 New in AI Mechanic:")
                     parts += [f"• {line}" for line in news[:MAX_LINES]]
+                    if (more := len(news) - MAX_LINES) > 0:
+                        parts.append(f'…and {more} more. Ask me "what\'s new?"')
                 text = "\n".join(parts)
             await self._save()
         if text:
@@ -402,7 +404,7 @@ class Mechanic:
         if saved.get("kind") == "card":
             await dashboards.async_unpublish(self.hass, saved)
             await self.async_changed(None)
-            return "The card is off that dashboard again."
+            return "That dashboard is back to how it was before the card."
         if saved.get("kind") == "automation":
             await fixes._remove(self.hass, saved["id"])  # noqa: SLF001
             await self.async_changed(None)

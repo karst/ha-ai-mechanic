@@ -76,13 +76,14 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - **what do you watch for me?**: see those automations, and remove one
 - **make a card with the living room temperature and lights**: see it in the Experiments dashboard first
 - **make it a graph**: change that card
+- **add the missing containers to my Resources dashboard**: Claude looks at what is there and shows an improved card first
 - **put card 1 on my phone dashboard**: publish it, after your tap on Allow
 - **what's new?**: see what changed in AI Mechanic
 - **restart**: restart Home Assistant after a check
 - **undo**: put the last automation change back, or take the last new automation or published card away
 
 ## Safety
-- Claude gets its own key, which only opens the AI Mechanic tools. It has no Home Assistant login, and can't use the terminal or files on your Linux machine.
+- Claude gets its own key, which only opens the AI Mechanic tools. It has no Home Assistant login, and can't use the terminal on your Linux machine. The only files it can open without asking are the photos and files you send it in Telegram, and your keys are blocked.
 - Home Assistant enforces the off-limits list, whatever Claude tries. It refuses to change any automation that involves a lock or alarm, so fix those by hand.
 - An automation change is checked first, and the old version is kept for **undo**. An update only starts after a backup.
 - Only allow yourself in Telegram: anyone on the allowlist can approve fixes.

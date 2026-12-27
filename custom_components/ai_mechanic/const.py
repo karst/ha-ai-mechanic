@@ -1,7 +1,7 @@
 """Constants for AI Mechanic."""
 
 DOMAIN = "ai_mechanic"
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 
 # Raise this when an update really needs a restart. See views.py.
 SHELL_VERSION = 1
