@@ -182,6 +182,30 @@ TOOLS = [
         {"project": {"type": "string", "description": "Exact project from list_containers"}},
     ),
     _tool(
+        "compose_settings",
+        "See the safe settings of the services in one Compose project: image version, "
+        "restart, memory, cpus, timezone and healthcheck. Nothing else is shown.",
+        {"project": {"type": "string", "description": "Exact project from list_containers"}},
+        True,
+    ),
+    _tool(
+        "change_compose",
+        "Change one safe setting of one service in its compose file, and renew that "
+        "container. If it fails, the file is put back.",
+        {
+            "project": {"type": "string", "description": "Exact project from list_containers"},
+            "service": {"type": "string", "description": "Exact service from compose_settings"},
+            "setting": {"type": "string", "enum": list(container_control.SETTINGS)},
+            "old": {"type": "string", "description": "Value now, from compose_settings"},
+            "new": {
+                "type": "string",
+                "description": "New value. version: the image tag only, such as 4.5.10. "
+                "restart: no, always, unless-stopped or on-failure. memory: such as "
+                "512m or 2g. healthcheck: on or off",
+            },
+        },
+    ),
+    _tool(
         "list_yaml",
         "List the user's YAML files (configuration.yaml, scripts, scenes, packages), "
         "or find which lines contain a text.",
@@ -323,7 +347,7 @@ TOOLS = [
         {},
     ),
     _tool("changelog", "What changed in AI Mechanic, and which version each side runs.", {}, True),
-    _tool("undo", "Undo the last change to an automation, dashboard or YAML file.", {}),
+    _tool("undo", "Undo the last change to an automation, dashboard, YAML file or compose setting.", {}),
 ]
 
 
@@ -402,13 +426,22 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
         await fixes.remove_automation(hass, args["entity_id"])
         return "Removed."
     if name == "list_containers":
-        return _json(await containers.async_overview(hass))
+        overview = await containers.async_overview(hass)
+        for container in overview["containers"]:
+            del container["service"]  # only needed inside AI Mechanic
+        return _json(overview)
     if name == "control_container":
         return await container_control.async_control(
             hass, str(args["name"]), str(args["action"])
         )
     if name == "update_project":
         return await mechanic.jobs.async_start_update(str(args["project"]))
+    if name == "compose_settings":
+        return _json(await mechanic.jobs.async_settings(str(args["project"])))
+    if name == "change_compose":
+        return await mechanic.jobs.async_change(
+            *(str(args[k]) for k in ("project", "service", "setting", "old", "new"))
+        )
     if name in ("list_yaml", "read_yaml"):
         root = Path(hass.config.config_dir).resolve()
         if name == "list_yaml":

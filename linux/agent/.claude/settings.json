@@ -21,6 +21,7 @@
       "mcp__mechanic__ability_requests",
       "mcp__mechanic__my_automations",
       "mcp__mechanic__list_containers",
+      "mcp__mechanic__compose_settings",
       "mcp__mechanic__list_yaml",
       "mcp__mechanic__read_yaml",
       "mcp__mechanic__ignored",
@@ -46,7 +47,8 @@
       "mcp__mechanic__edit_yaml",
       "mcp__mechanic__create_yaml",
       "mcp__mechanic__control_container",
-      "mcp__mechanic__update_project"
+      "mcp__mechanic__update_project",
+      "mcp__mechanic__change_compose"
     ],
     "deny": [
       "Bash",

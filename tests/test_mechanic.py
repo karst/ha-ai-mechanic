@@ -1,5 +1,6 @@
 """Tests for AI Mechanic."""
 
+import asyncio
 from datetime import timedelta
 import json
 import logging
@@ -228,7 +229,7 @@ async def test_mcp_basics(hass, mechanic, hass_client_no_auth):
     init = await (await rpc(client, "initialize", {"protocolVersion": "2025-06-18"})).json()
     assert init["result"]["protocolVersion"] == "2025-06-18"
     names = {t["name"] for t in (await (await rpc(client, "tools/list")).json())["result"]["tools"]}
-    assert "update_automation" in names and len(names) == 36
+    assert "update_automation" in names and len(names) == 38
     assert (await tool(client, "scan"))[0] == "No problems."
     assert (await tool(client, "details", number=4))[1]
     assert (await tool(client, "nope"))[1]
@@ -1236,7 +1237,7 @@ async def test_update_project(hass, mechanic, control, aioclient_mock, hass_clie
     assert not (await tool(client, "update_project", project="00-infra"))[1]
     assert (await tool(client, "update_project", project="20-more"))[1]  # one at a time
     job = (await _worker(client))["job"]
-    assert job["project"] == "00-infra" and set(job) == {"id", "project"}
+    assert job["project"] == "00-infra" and set(job) == {"id", "project", "kind"}
     assert await _worker(client) == {"ok": True}  # handed out once
     await _worker(client, result={"id": "other", "ok": True})
     # Home Assistant restarts in between
@@ -1291,3 +1292,67 @@ async def test_forgotten_jobs_are_reported(hass, mechanic, control, aioclient_mo
         await mechanic._watch(None)
         assert words in sent(aioclient_mock)[-1]
     assert len(sent(aioclient_mock)) == 2
+
+
+ALL = ["update", "settings", "change", "undo"]
+
+
+async def test_compose_settings_and_change(hass, mechanic, control, aioclient_mock, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    change = {"project": "00-infra", "service": "jellyfin", "setting": "version", "old": "latest", "new": "10.11.4"}
+    # A Linux side of 0.14 would run an update for any job, so it never gets another kind
+    await _worker(client)
+    assert (await tool(client, "compose_settings", project="00-infra"))[1]
+    assert (await tool(client, "change_compose", **change))[1]
+    await _worker(client, abilities=ALL)
+
+    # Reading: the waiting Linux side gets the question right away
+    async def linux_side():
+        job = (await _worker(client, abilities=ALL, wait=True))["job"]
+        assert (job["kind"], job["project"]) == ("settings", "00-infra")
+        await _worker(client, abilities=ALL, result={"id": job["id"], "ok": True, "services": {
+            "jellyfin": {"version": "latest", "restart": "always", "memory": "not set", "cpus": "SECRET x",
+                         "timezone": 5, "password": "SECRET"}, "bad name SECRET": {}}})
+
+    side = hass.async_create_task(linux_side())
+    text, failed = await tool(client, "compose_settings", project="00-infra")
+    await side
+    assert not failed and "SECRET" not in text
+    assert json.loads(text)["jellyfin"] == {
+        "version": "latest", "restart": "always", "memory": "not set", "cpus": "(something else)",
+        "timezone": "(something else)", "healthcheck": "(something else)",
+    }
+
+    # Refused before anything reaches the Linux side
+    for wrong in (
+        {"setting": "volumes", "new": "/:/x"}, {"setting": "privileged", "new": "true"}, {"new": "1.0 --x"},
+        {"new": "x@sha256:1"}, {"new": "evil/image:1"}, {"new": "1\nprivileged: true"}, {"new": "latest"},
+        {"setting": "memory", "new": "lots"}, {"setting": "restart", "new": "${X}"}, {"service": "../x"},
+        {"project": "nope"}, {"project": "10-home", "service": "homeassistant"},
+    ):
+        assert (await tool(client, "change_compose", **{**change, **wrong}))[1], wrong
+    assert "job" not in await _worker(client, abilities=ALL)
+
+    assert not (await tool(client, "change_compose", **change))[1]
+    assert "job" not in await _worker(client)  # still not for 0.14
+    job = (await _worker(client, abilities=ALL))["job"]
+    assert {k: job[k] for k in ("kind", "service", "setting", "old", "value")} == {
+        "kind": "change", "service": "jellyfin", "setting": "version", "old": "latest", "value": "10.11.4"}
+    await _worker(client, abilities=ALL, result={"id": job["id"], "ok": True})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert "✅ jellyfin: version is now 10.11.4 (was latest)." in sent(aioclient_mock)[-1]
+    assert not (await tool(client, "undo"))[1]
+    undo = (await _worker(client, abilities=ALL))["job"]
+    assert (undo["kind"], undo["change"], undo["service"]) == ("undo", job["id"], "jellyfin")
+    await _worker(client, abilities=ALL, result={"id": undo["id"], "ok": False, "reason": "changed_since"})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert "changed since" in sent(aioclient_mock)[-1]
+
+
+async def test_waiting_linux_side_lets_go(hass, mechanic, control, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    waiting = hass.async_create_task(_worker(client, abilities=ALL, wait=True))
+    while mechanic.jobs._worker_seen is None:
+        await asyncio.sleep(0)
+    await hass.config_entries.async_reload(mechanic.entry.entry_id)
+    assert await asyncio.wait_for(waiting, 2) == {"ok": True}

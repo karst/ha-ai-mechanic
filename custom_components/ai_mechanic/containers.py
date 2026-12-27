@@ -29,6 +29,7 @@ IMAGE = re.compile(r"[\w][\w./:-]{0,199}")
 STATES = {"created", "running", "paused", "restarting", "removing", "exited", "dead"}
 HEALTH = {"starting", "healthy", "unhealthy"}
 PROJECT_LABEL = "com.docker.compose.project"
+SERVICE_LABEL = "com.docker.compose.service"
 
 
 def _monitor_config(root: Path) -> list[dict[str, Any]]:
@@ -98,6 +99,7 @@ def _summary(item: dict[str, Any], full: dict[str, Any] | None) -> dict[str, Any
     found: dict[str, Any] = {
         "name": _match(NAME, str(names[0]).lstrip("/")) or "(unusual name)",
         "project": _match(NAME, (item.get("Labels") or {}).get(PROJECT_LABEL)),
+        "service": _match(NAME, (item.get("Labels") or {}).get(SERVICE_LABEL)),
         "image": _match(IMAGE, str(item.get("Image")).split("@")[0]) or "(unnamed)",
         "state": state if state in STATES else "unknown",
     }

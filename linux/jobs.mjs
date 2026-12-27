@@ -1,14 +1,20 @@
-// Updates Docker Compose projects when the user asked for it in Telegram.
-// Home Assistant only gives a project name. Everything else comes from Docker
-// itself, and only fixed commands are run, never through a shell.
+// Updates Docker Compose projects, or changes a safe setting in their files, when
+// the user asked for it in Telegram. Home Assistant only gives names and one
+// checked value. Everything else comes from Docker itself, and only fixed commands are run, never through a shell.
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { dirname, isAbsolute } from "node:path";
+import { createHash } from "node:crypto";
+import {
+  existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync,
+} from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { Refused, changeSetting, readSettings } from "./compose-edit.mjs";
 
 const { AI_MECHANIC_URL: url, AI_MECHANIC_KEY: key } = process.env;
 const RETRY_MS = Number(process.env.AI_MECHANIC_RETRY_MS ?? 10_000);
 const NAME = /^[a-z0-9][a-z0-9_-]{0,127}$/;
+const BACKUPS = join(process.env.HOME, "ai-mechanic", "compose-backups");
+const KEEP_BACKUPS = 20;
 
 // Docker's messages can hold secrets, so only the kind of problem is sent on.
 const REASONS = [
@@ -26,7 +32,7 @@ async function post(body) {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({ worker: true, ...body }),
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(40_000),
   });
   if (!answer.ok) throw new Error(`status ${answer.status}`);
   return answer.json();
@@ -67,7 +73,8 @@ async function containers(project) {
   return new Map(out.trim().split("\n").filter(Boolean).map((line) => line.split(" ")));
 }
 
-async function update(project) {
+// Returns what Docker knows about a project, or why it can't be used.
+async function locate(project) {
   if (typeof project !== "string" || !NAME.test(project)) {
     return { ok: false, reason: "unknown_project" };
   }
@@ -86,7 +93,13 @@ async function update(project) {
   }
   const folder = dirname(files[0]);
   const compose = ["compose", "-p", project, ...files.flatMap((file) => ["-f", file])];
+  return { ok: true, files, folder, compose };
+}
 
+async function update(project) {
+  const place = await locate(project);
+  if (!place.ok) return place;
+  const { folder, compose } = place;
   const before = await containers(project);
   // First download everything: if that fails, nothing has been touched yet.
   const pull = await docker([...compose, "pull", "--quiet", "--ignore-buildable"], folder, 25);
@@ -97,14 +110,103 @@ async function update(project) {
   return up.ok ? { ok: true, changed } : { ok: false, reason: up.reason };
 }
 
+async function settings(project) {
+  const place = await locate(project);
+  if (!place.ok) return place;
+  const services = {};
+  for (const file of place.files) {
+    Object.assign(services, readSettings(readFileSync(file, "utf8")));
+  }
+  return { ok: true, services };
+}
+
+const hash = (text) => createHash("sha256").update(text).digest("hex");
+
+function write(file, text) {
+  try {
+    writeFileSync(file, text); // in place, so owner and permissions stay
+  } catch {
+    throw new Refused("no_write");
+  }
+}
+
+function backUp(id, file, before, after) {
+  mkdirSync(BACKUPS, { recursive: true, mode: 0o700 });
+  const saved = JSON.stringify({ file, before, after: hash(after) });
+  writeFileSync(join(BACKUPS, `${Date.now()}-${id}.json`), saved, { mode: 0o600 });
+  for (const old of readdirSync(BACKUPS).sort().slice(0, -KEEP_BACKUPS)) {
+    unlinkSync(join(BACKUPS, old));
+  }
+}
+
+// Uses a new version of a file. If Docker doesn't accept it, the old one returns.
+async function apply(place, service, file, before, after) {
+  write(file, after);
+  const one = [...place.compose, "up", "-d", "--no-deps", service];
+  let step = await docker([...place.compose, "config", "--quiet"], place.folder);
+  if (step.ok) {
+    const pull = ["pull", "--quiet", "--ignore-buildable", service];
+    step = await docker([...place.compose, ...pull], place.folder, 25);
+  }
+  if (!step.ok) {
+    write(file, before); // the container itself hasn't been touched yet
+    return { ok: false, reason: step.reason, put_back: true };
+  }
+  step = await docker(one, place.folder, 10);
+  if (step.ok) return { ok: true };
+  write(file, before);
+  await docker(one, place.folder, 10);
+  return { ok: false, reason: step.reason, put_back: true };
+}
+
+async function change({ id, project, service, setting, old, value }) {
+  const place = await locate(project);
+  if (!place.ok) return place;
+  const texts = place.files.map((file) => [file, readFileSync(file, "utf8")]);
+  const own = texts.filter(([, text]) => Object.hasOwn(readSettings(text), service));
+  if (own.length !== 1) return { ok: false, reason: own.length ? "too_complex" : "no_service" };
+  const [[file, before]] = own;
+  const after = changeSetting(before, service, setting, old, value);
+  backUp(id, file, before, after);
+  return apply(place, service, file, before, after);
+}
+
+async function undo({ project, service, change: id }) {
+  const place = await locate(project);
+  if (!place.ok) return place;
+  const name = /^[0-9a-f]{32}$/.test(id) && existsSync(BACKUPS)
+    ? readdirSync(BACKUPS).find((file) => file.endsWith(`-${id}.json`))
+    : undefined;
+  if (!name) return { ok: false, reason: "changed_since" };
+  const saved = JSON.parse(readFileSync(join(BACKUPS, name), "utf8"));
+  if (!place.files.includes(saved.file)) return { ok: false, reason: "changed_since" };
+  const now = readFileSync(saved.file, "utf8");
+  if (hash(now) !== saved.after) return { ok: false, reason: "changed_since" };
+  return apply(place, service, saved.file, now, saved.before);
+}
+
+const KINDS = { update: (job) => update(job.project), settings: (job) => settings(job.project), change, undo };
+
+async function work(job) {
+  try {
+    if (!Object.hasOwn(KINDS, job.kind)) return { ok: false, reason: "not_allowed" };
+    if (job.service !== undefined && !/^[a-zA-Z0-9][\w.-]{0,127}$/.test(job.service)) {
+      return { ok: false, reason: "no_service" };
+    }
+    return await KINDS[job.kind](job);
+  } catch (error) {
+    return { ok: false, reason: error instanceof Refused ? error.message : "other" };
+  }
+}
+
 let job;
 try {
-  ({ job } = await post({}));
+  ({ job } = await post({ abilities: Object.keys(KINDS), wait: true }));
 } catch {
   process.exit(0); // Home Assistant is away for a moment
 }
 if (job) {
-  const result = { id: job.id, ...(await update(job.project)) };
+  const result = { id: job.id, ...(await work(job)) };
   // Home Assistant itself may be restarting because of this update.
   for (let attempt = 0; attempt < 90; attempt += 1) {
     try {

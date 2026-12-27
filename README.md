@@ -78,6 +78,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - **what do you watch for me?**: see those automations, and remove one
 - **are all my containers healthy?**: see what needs attention and what isn't monitored yet
 - **restart jellyfin** or **update 00-infra**: control one container, or update a whole Compose project
+- **pin jellyfin to 10.11.4** or **give syncthing 1g of memory**: change a safe setting in a compose file
 - **add Syncthing to my docker monitor**: Claude edits the right YAML file
 - **make a card with the living room temperature and lights**: see it in the Experiments dashboard first
 - **make it a graph**: change that card
@@ -94,6 +95,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - Home Assistant enforces the off-limits list, whatever Claude tries. It refuses to change any automation that involves a lock or alarm, so fix those by hand.
 - For the container overview, Home Assistant uses the Docker access that you already gave to Monitor Docker. Claude only gets names, projects, images, state, health, restarts and uptime. Commands, environment variables, labels, mounts and logs are never passed on.
 - Every start, stop, restart and update of containers needs your tap. Home Assistant can't be stopped. Your Linux user updates Compose projects, and only projects that Docker already knows. There are no free commands. Updates have no automatic way back, so pin the version of images that you don't want to change.
+- In compose files, only the image version, restart policy, memory, CPU, time zone and healthcheck can be seen or changed. Your Linux user compares the file before and after, and refuses if anything else would differ. `.env` files are never opened by AI Mechanic (Docker itself does read them). The last 20 versions of changed files are in `~/ai-mechanic/compose-backups`.
 - Protect your Telegram account with two-step verification: whoever can use it can also tap Allow.
 - YAML edits keep your comments and folders. Home Assistant checks every change, and a file that causes a mistake is put back. Copies of the last 30 versions are in `ai_mechanic_backups`. Claude never sees `secrets.yaml`, and passwords written in other files are hidden. The sections `homeassistant`, `http`, `frontend`, `shell_command` and similar are off limits.
 - An automation change is checked first, and the old version is kept for **undo**. An update only starts after a backup.

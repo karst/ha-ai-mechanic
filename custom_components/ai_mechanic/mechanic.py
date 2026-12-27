@@ -15,7 +15,11 @@ from aiohttp import ClientError, web
 
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, STATE_OFF
+from homeassistant.const import (
+    EVENT_HOMEASSISTANT_STARTED,
+    EVENT_HOMEASSISTANT_STOP,
+    STATE_OFF,
+)
 from homeassistant.config import async_check_ha_config_file
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -160,6 +164,12 @@ class Mechanic:
         except HomeAssistantError as err:
             _LOGGER.warning("The Experiments dashboard isn't available: %s", err)
         self.entry.async_on_unload(self.experiments.stop)
+        self.entry.async_on_unload(self.jobs.stop)
+        self.entry.async_on_unload(
+            self.hass.bus.async_listen_once(
+                EVENT_HOMEASSISTANT_STOP, self.jobs.stop
+            )
+        )
         if self.option(CONF_DAILY, True):
             at = dt_util.parse_time(self.option(CONF_SCAN_TIME, DEFAULT_SCAN_TIME))
             self.entry.async_on_unload(
@@ -569,6 +579,10 @@ class Mechanic:
             await dashboards.async_unpublish(self.hass, saved)
             await self.async_changed(None)
             return "That dashboard is back to how it was before the card."
+        if saved.get("kind") == "compose":
+            text = await self.jobs.async_undo(saved)
+            await self.async_changed(None)
+            return text
         if saved.get("kind") == "yaml":
             text = await yaml_files.async_undo(self.hass, saved)
             await self.async_changed(None)

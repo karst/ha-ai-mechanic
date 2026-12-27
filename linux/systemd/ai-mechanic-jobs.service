@@ -1,5 +1,5 @@
 [Unit]
-Description=Update a Docker Compose project if asked for in Telegram
+Description=Work on a Docker Compose project if asked for in Telegram
 
 [Service]
 Type=oneshot

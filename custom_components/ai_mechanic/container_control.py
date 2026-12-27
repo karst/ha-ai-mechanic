@@ -16,7 +16,7 @@ import time
 from typing import TYPE_CHECKING, Any
 import uuid
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 
 from .containers import (
     CONTAINER_ID,
@@ -51,6 +51,14 @@ REASONS = {
     "port_in_use": "a port it needs is used by something else.",
     "bad_file": "there is a mistake in its compose file.",
     "too_slow": "it took too long and was stopped.",
+    "too_complex": "its compose file is written in a way that I can't change safely.",
+    "no_service": "that service isn't in the compose file.",
+    "old_differs": "it has another value now. Look at the settings again.",
+    "no_write": "the Linux side may not write to that compose file.",
+    "not_allowed": "that change isn't allowed.",
+    "no_healthcheck": "it has no healthcheck in its compose file.",
+    "changed_since": "the compose file has changed since, so it was left alone.",
+    "old_bun": "Bun is too old on the Linux machine. Run: bun upgrade",
     "other": "Docker reported an error. Run it on the server to see which.",
 }
 
@@ -127,14 +135,40 @@ async def _control(url: str | None, name: str, action: str) -> str | None:
     return f"{name} is now {now['state']} ({now['health']})."
 
 
+# The only settings of a compose file that can be seen or changed. The Linux
+# side has the same list and checks everything again.
+SETTINGS = {
+    "version": re.compile(r"\w[\w.-]{0,127}"),
+    "restart": re.compile(r"no|always|unless-stopped|on-failure(?::\d{1,2})?"),
+    "memory": re.compile(r"[1-9]\d{0,5}(?:\.\d{1,2})?[mgMG]"),
+    "cpus": re.compile(r"(?:[1-9]\d?|0)(?:\.\d{1,2})?"),
+    "timezone": re.compile(r"[A-Z][A-Za-z_]*(?:/[A-Z][A-Za-z_+-]*\d{0,2}){0,2}"),
+    "healthcheck": re.compile(r"on|off"),
+}
+SHOWN_AS_IS = {"not set", "(from a variable)", "(something else)", "pinned by digest"}
+READ_WITHIN = 45
+WAIT_FOR_WORK = 25
+
+
 class ComposeJobs:
-    """Updates of Compose projects, done by the Linux side."""
+    """Work on Compose projects, done by the Linux side."""
 
     def __init__(self, mechanic: Mechanic) -> None:
         """Initialize."""
         self._mechanic = mechanic
         self._worker_seen: float | None = None
         self._preparing = False
+        self._abilities: set[str] = set()
+        self._wake = asyncio.Event()
+        self._stopped = False
+        self._question: dict[str, Any] | None = None
+        self._answer: asyncio.Future[dict[str, Any]] | None = None
+
+    @callback
+    def stop(self, _event: Any = None) -> None:
+        """Let go of a Linux side that is waiting for work."""
+        self._stopped = True
+        self._wake.set()
 
     @property
     def _job(self) -> dict[str, Any] | None:
@@ -146,21 +180,8 @@ class ComposeJobs:
 
     async def async_start_update(self, project: str) -> str:
         """Ask the Linux side to update a project."""
-        if self._job or self._preparing:
-            raise FixError("Another project is still being updated.")
-        if (
-            self._worker_seen is None
-            or time.monotonic() - self._worker_seen > WORKER_SEEN_WITHIN
-        ):
-            raise FixError(
-                "The Linux side isn't ready for this. If I have just started, try "
-                "again in a minute. Otherwise update the Linux side first."
-            )
-        overview = await async_overview(self._mechanic.hass)
-        own = [c for c in overview["containers"] if c["project"] == project]
-        if not own or not NAME.fullmatch(project):
-            projects = sorted({c["project"] for c in overview["containers"] if c["project"]})
-            raise FixError(f"There is no such project. Choose from: {', '.join(projects)}.")
+        self._check_ready("update")
+        own = await self._containers(project)
         if any(_is_home_assistant(c) for c in own):
             self._preparing = True
             self._mechanic.hass.async_create_background_task(
@@ -176,10 +197,113 @@ class ComposeJobs:
             "itself, and Home Assistant sends the result. Don't wait for it."
         )
 
-    async def _queue(self, project: str) -> None:
+    def _check_ready(self, ability: str) -> None:
+        if self._job or self._preparing:
+            raise FixError("The Linux side is still busy with another project.")
+        if (
+            self._worker_seen is None
+            or time.monotonic() - self._worker_seen > WORKER_SEEN_WITHIN
+            or ability not in self._abilities
+        ):
+            raise FixError(
+                "The Linux side isn't ready for this. If I have just started, try "
+                "again in a minute. Otherwise update the Linux side first."
+            )
+
+    async def _containers(self, project: str) -> list[dict[str, Any]]:
+        overview = await async_overview(self._mechanic.hass)
+        own = [c for c in overview["containers"] if c["project"] == project]
+        if not own or not NAME.fullmatch(project):
+            projects = sorted({c["project"] for c in overview["containers"] if c["project"]})
+            raise FixError(f"There is no such project. Choose from: {', '.join(projects)}.")
+        return own
+
+    async def _queue(self, project: str, kind: str = "update", **more: str) -> str:
+        job_id = uuid.uuid4().hex
         await self._set(
-            {"id": uuid.uuid4().hex, "project": project, "state": "new", "at": time.time()}
+            {
+                "id": job_id,
+                "kind": kind,
+                "project": project,
+                "state": "new",
+                "at": time.time(),
+                **more,
+            }
         )
+        self._wake.set()
+        return job_id
+
+    async def async_settings(self, project: str) -> dict[str, dict[str, str]]:
+        """Return the safe settings of every service in a project."""
+        self._check_ready("settings")
+        await self._containers(project)
+        if self._answer and not self._answer.done():
+            raise FixError("I'm already looking at a compose file. Try again in a moment.")
+        self._answer = asyncio.get_running_loop().create_future()
+        self._question = {"id": uuid.uuid4().hex, "kind": "settings", "project": project}
+        self._wake.set()
+        try:
+            async with asyncio.timeout(READ_WITHIN):
+                result = await self._answer
+        except TimeoutError:
+            raise FixError("The Linux side didn't answer. Try again in a minute.") from None
+        finally:
+            self._question = self._answer = None
+        if result.get("ok") is not True:
+            raise FixError(f"That didn't work: {self._reason(result)}")
+        services = result.get("services")
+        return {
+            name: {
+                key: self._shown(key, settings.get(key)) for key in SETTINGS
+            }
+            for name, settings in (services if isinstance(services, dict) else {}).items()
+            if NAME.fullmatch(name) and isinstance(settings, dict)
+        }
+
+    @staticmethod
+    def _shown(key: str, value: Any) -> str:
+        if isinstance(value, str) and (
+            value in SHOWN_AS_IS or SETTINGS[key].fullmatch(value)
+        ):
+            return value
+        return "(something else)"
+
+    async def async_change(
+        self, project: str, service: str, setting: str, old: str, new: str
+    ) -> str:
+        """Change one safe setting and renew that container."""
+        self._check_ready("change")
+        if setting not in SETTINGS:
+            raise FixError(f"Only these settings can be changed: {', '.join(SETTINGS)}.")
+        if not SETTINGS[setting].fullmatch(new):
+            raise FixError(f"'{new[:40]}' isn't a valid value for {setting}.")
+        if not NAME.fullmatch(service):
+            raise FixError("There is no such service. Use compose_settings.")
+        if old == new:
+            raise FixError("It has that value already.")
+        own = await self._containers(project)
+        if any(_is_home_assistant(c) and service in (c["name"], c["service"]) for c in own):
+            raise FixError("The settings of Home Assistant itself have to be changed by hand.")
+        await self._queue(
+            project, "change", service=service, setting=setting, old=old, value=new
+        )
+        return (
+            f"Started. {service} restarts with the new setting, and Home Assistant "
+            "sends the result. If it fails, the file is put back. Don't wait for it."
+        )
+
+    async def async_undo(self, saved: dict[str, Any]) -> str:
+        """Put a compose file back to how it was before a change."""
+        self._check_ready("undo")
+        await self._queue(
+            saved["project"], "undo", service=saved["service"], change=saved["change"]
+        )
+        return "Started putting it back. Home Assistant sends the result."
+
+    @staticmethod
+    def _reason(result: dict[str, Any]) -> str:
+        reason = result.get("reason")
+        return REASONS.get(reason if isinstance(reason, str) else "", REASONS["other"])
 
     async def _back_up_first(self, project: str) -> None:
         try:
@@ -199,18 +323,59 @@ class ComposeJobs:
     async def async_worker(self, body: dict[str, Any]) -> dict[str, Any]:
         """Hand out a job, or take the result of one."""
         self._worker_seen = time.monotonic()
+        abilities = body.get("abilities")
+        # Version 0.14 could only update, and doesn't look at the kind of job.
+        self._abilities = (
+            {str(a) for a in abilities} if isinstance(abilities, list) else {"update"}
+        )
+        if "result" not in body and body.get("wait") is True:
+            await self._wait_for_work()
+            self._worker_seen = time.monotonic()
+        if self._stopped:
+            return {"ok": True}
         job = self._job
         if isinstance(result := body.get("result"), dict):
-            if job and result.get("id") == job["id"]:
+            if self._answer and self._question and result.get("id") == self._question["id"]:
+                if not self._answer.done():
+                    self._answer.set_result(result)
+            elif job and result.get("id") == job["id"]:
                 await self._set(None)
                 self._mechanic.hass.async_create_background_task(
-                    self._report(job["project"], result), "ai_mechanic project result"
+                    self._report(job, result), "ai_mechanic project result"
                 )
             return {"ok": True}
-        if job and job["state"] == "new":
+        if (
+            self._question
+            and not self._question.get("sent")
+            and "settings" in self._abilities
+        ):
+            question = dict(self._question)
+            self._question["sent"] = True
+            return {"ok": True, "job": question}
+        if (
+            job
+            and job["state"] == "new"
+            and job.get("kind", "update") in self._abilities
+        ):
             await self._set({**job, "state": "sent", "at": time.time()})
-            return {"ok": True, "job": {"id": job["id"], "project": job["project"]}}
+            return {
+                "ok": True,
+                "job": {k: v for k, v in job.items() if k not in ("state", "at")},
+            }
         return {"ok": True}
+
+    async def _wait_for_work(self) -> None:
+        """Keep the Linux side waiting for a moment, so that work starts at once."""
+        if self._question or (self._job and self._job["state"] == "new"):
+            return
+        self._wake.clear()
+        if self._stopped:
+            return
+        try:
+            async with asyncio.timeout(WAIT_FOR_WORK):
+                await self._wake.wait()
+        except TimeoutError:
+            pass
 
     async def async_check_late(self) -> str | None:
         """Give up on a job that nobody finishes."""
@@ -219,20 +384,23 @@ class ComposeJobs:
         age = time.time() - job["at"]
         if job["state"] == "new" and age > PICK_UP_WITHIN:
             await self._set(None)
-            return f"❌ {job['project']} wasn't updated: my Linux side didn't respond."
+            return f"❌ Nothing changed in {job['project']}: my Linux side didn't respond."
         if job["state"] == "sent" and age > FINISH_WITHIN:
             await self._set(None)
             return (
-                f"⚠️ I never heard how the update of {job['project']} went. "
+                f"⚠️ I never heard how the work on {job['project']} went. "
                 'Ask me "are all my containers healthy?"'
             )
         return None
 
-    async def _report(self, project: str, result: dict[str, Any]) -> None:
-        reason = result.get("reason")
+    async def _report(self, job: dict[str, Any], result: dict[str, Any]) -> None:
+        project = job["project"]
+        if job.get("kind", "update") != "update":
+            await self._report_change(job, result)
+            return
         text = f"✅ {project} is updated."
         if result.get("ok") is not True:
-            text = f"❌ {project} wasn't fully updated: {REASONS.get(reason, REASONS['other'])}"
+            text = f"❌ {project} wasn't fully updated: {self._reason(result)}"
         else:
             changed = result.get("changed")
             names = [
@@ -246,6 +414,26 @@ class ComposeJobs:
                 else " Everything already had the newest version."
             )
         await self._mechanic.async_tell(f"{text}\n{await self._health(project)}")
+
+    async def _report_change(self, job: dict[str, Any], result: dict[str, Any]) -> None:
+        service = job["service"]
+        if result.get("ok") is not True:
+            text = f"❌ {service} wasn't changed: {self._reason(result)}"
+            if result.get("put_back") is True:
+                text += " The compose file is back to how it was."
+        elif job["kind"] == "undo":
+            text = f"✅ {service} is back to how it was."
+        else:
+            text = f"✅ {service}: {job['setting']} is now {job['value']} (was {job['old']})."
+            await self._mechanic.async_changed(
+                {
+                    "kind": "compose",
+                    "project": job["project"],
+                    "service": service,
+                    "change": job["id"],
+                }
+            )
+        await self._mechanic.async_tell(f"{text}\n{await self._health(job['project'])}")
 
     async def _health(self, project: str) -> str:
         own: list[dict[str, Any]] = []
