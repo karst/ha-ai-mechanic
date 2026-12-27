@@ -1,5 +1,7 @@
 {
-  "enabledMcpjsonServers": ["mechanic"],
+  "enabledMcpjsonServers": [
+    "mechanic"
+  ],
   "permissions": {
     "defaultMode": "default",
     "disableBypassPermissionsMode": "disable",
@@ -15,6 +17,8 @@
       "mcp__mechanic__list_dashboards",
       "mcp__mechanic__read_view",
       "Read(~/.claude/channels/telegram/inbox/**)",
+      "mcp__mechanic__save_note",
+      "mcp__mechanic__recall",
       "mcp__mechanic__changelog",
       "mcp__mechanic__update_linux",
       "mcp__mechanic__request_ability",
@@ -66,7 +70,25 @@
       "WebFetch",
       "WebSearch",
       "Agent",
-      "CronCreate"
+      "CronCreate",
+      "Workflow",
+      "EnterWorktree",
+      "ExitWorktree",
+      "ScheduleWakeup",
+      "SendMessage"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$HOME/ai-mechanic/context.sh\"",
+            "timeout": 20
+          }
+        ]
+      }
     ]
   }
 }

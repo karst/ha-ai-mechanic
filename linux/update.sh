@@ -3,7 +3,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 [ -f "$HOME/.config/ai-mechanic/env" ] || { echo "Run install.sh first."; exit 1; }
-cp -r "$here/agent" "$here/run.sh" "$here/heartbeat.sh" "$here/auto-update.sh" "$here/quiet.sh" "$here/jobs.sh" "$here/jobs.mjs" "$here/compose-edit.mjs" "$HOME/ai-mechanic/"
+cp -r "$here/agent" "$here/run.sh" "$here/heartbeat.sh" "$here/auto-update.sh" "$here/quiet.sh" "$here/context.sh" "$here/jobs.sh" "$here/jobs.mjs" "$here/compose-edit.mjs" "$HOME/ai-mechanic/"
 sed -nE 's/.*"version": *"([^"]+)".*/\1/p' "$here/../custom_components/ai_mechanic/manifest.json" > "$HOME/ai-mechanic/release"
 cp "$here"/systemd/* "$HOME/.config/systemd/user/"
 systemctl --user daemon-reload

@@ -3,6 +3,10 @@
 from .const import VERSION
 
 CHANGES: dict[str, list[str]] = {
+    "0.16.0": [
+        "I remember what we were doing, also after a restart.",
+        "After a long chat and an hour of quiet, I start fresh, which saves usage.",
+    ],
     "0.15.0": [
         "I can change a few safe settings in your compose files, such as the "
         "version of an image. I can't see the rest of those files.",

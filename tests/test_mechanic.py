@@ -229,7 +229,7 @@ async def test_mcp_basics(hass, mechanic, hass_client_no_auth):
     init = await (await rpc(client, "initialize", {"protocolVersion": "2025-06-18"})).json()
     assert init["result"]["protocolVersion"] == "2025-06-18"
     names = {t["name"] for t in (await (await rpc(client, "tools/list")).json())["result"]["tools"]}
-    assert "update_automation" in names and len(names) == 38
+    assert "update_automation" in names and len(names) == 40
     assert (await tool(client, "scan"))[0] == "No problems."
     assert (await tool(client, "details", number=4))[1]
     assert (await tool(client, "nope"))[1]
@@ -1356,3 +1356,42 @@ async def test_waiting_linux_side_lets_go(hass, mechanic, control, hass_client_n
         await asyncio.sleep(0)
     await hass.config_entries.async_reload(mechanic.entry.entry_id)
     assert await asyncio.wait_for(waiting, 2) == {"ok": True}
+
+
+async def test_memory(hass, mechanic, aioclient_mock, hass_client_no_auth):
+    client = await hass_client_no_auth()
+
+    async def start(key=KEY):  # what the Linux side asks when Claude starts
+        r = await client.post("/api/ai_mechanic/heartbeat", json={"recall": True}, headers={"Authorization": f"Bearer {key}"})
+        return r.status, await r.text()
+
+    assert (await start("wrong"))[0] == 401
+    assert "You had no note" in (await start())[1]
+    assert mechanic._last_beat is None
+    text, failed = await tool(client, "save_note", note="Topic: jellyfin\napi_token: abc123")
+    assert not failed and "abc123" not in text
+    await tool(client, "save_note", note="Topic: 00-infra\nWaiting for: result")
+    await tool(client, "scan")  # only looks, so it isn't kept
+    await tool(client, "update_project", project="00-infra")
+    await tool(client, "edit_yaml", summary="Add x", file="a.yaml", old="password: hunter2", new="y")
+    await mechanic.async_tell("✅ 00-infra is updated.\nAll 3 containers are running.")
+    # Also after AI Mechanic itself starts again
+    await hass.config_entries.async_reload(mechanic.entry.entry_id)
+    status, text = await start()
+    assert status == 200 and text == (await tool(client, "recall"))[0]
+    assert "Topic: 00-infra" in text and "jellyfin" not in text
+    assert "You used update_project (project: 00-infra), failed:" in text
+    assert "Home Assistant sent the user ✅ 00-infra is updated. / All 3 containers" in text
+    assert "hunter2" not in text and "save_note" not in text and "scan (" not in text
+    assert text.index("update_project") < text.index("edit_yaml") < text.index("is updated")
+    # Automations don't push out the rest, and it stays small enough to load
+    mechanic = hass.data[DOMAIN]
+    for n in range(15):
+        await mechanic.async_automation_message(f"window {n}")
+    text = mechanic.recall()
+    assert text.count("An automation sent") == 3 and "window 14" in text and "update_project" in text
+    await tool(client, "save_note", note="n" * 1500)
+    for _ in range(40):
+        await mechanic.async_tell("m" * 3000)
+    assert len(mechanic.recall()) < 9500
+    assert (await tool(client, "save_note", note="n" * 1501))[1] and (await tool(client, "save_note", note=" "))[1]

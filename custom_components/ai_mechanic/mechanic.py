@@ -54,6 +54,7 @@ from .const import (
 )
 from .container_control import ComposeJobs
 from .hot_reload import async_hot_reload
+from .memory import add_event, make_note, recall
 from .requests import add_request
 from .scanner import IGNORABLE, Problem, async_scan, find_urgent, is_own_update, problem_ignored
 
@@ -155,6 +156,8 @@ class Mechanic:
             "requests": [],
             "claude_version": None,
             "job": None,
+            "note": None,
+            "events": [],
             **(stored or {}),
         }
         # Someone who has just installed this doesn't need the history.
@@ -214,8 +217,24 @@ class Mechanic:
     async def _save(self) -> None:
         await self._store.async_save(self._data)
 
-    async def async_tell(self, text: str) -> None:
+    async def async_remember(self, kind: str, text: str) -> None:
+        """Remember something that Claude may need later."""
+        add_event(self._data["events"], kind, text)
+        await self._save()
+
+    async def async_note(self, text: str) -> str:
+        """Keep Claude's note. It replaces the one before."""
+        self._data["note"] = make_note(text)
+        await self._save()
+        return f"Saved:\n{self._data['note']['text']}"
+
+    def recall(self) -> str:
+        """Return what Claude knew before."""
+        return recall(self._data["note"], self._data["events"])
+
+    async def async_tell(self, text: str, kind: str = "message") -> None:
         """Send a message to Telegram, or show it in Home Assistant."""
+        await self.async_remember(kind, text)
         token = self.entry.data.get(CONF_BOT_TOKEN)
         chat = self.entry.data.get(CONF_CHAT_ID)
         if token and chat and await async_send_telegram(self.hass, token, chat, text):
@@ -239,7 +258,7 @@ class Mechanic:
                 "\n⚠️ That's 20 messages from automations within an hour, so I'll "
                 "skip some now. One of them may trigger too often."
             )
-        await self.async_tell(text)
+        await self.async_tell(text, "automation")
 
     # Scanning
 

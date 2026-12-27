@@ -31,6 +31,16 @@ if [ "$theirs" != "$ours" ] && [ "$(printf '%s\n%s\n' "$ours" "$theirs" | sort -
   systemctl --user start --no-block ai-mechanic-update.service
 fi
 
+# After a long chat and an hour of quiet, start a fresh one. Claude gets its
+# notes back, and a short conversation uses less.
+chat="$(find "$HOME/.claude/projects" -path '*ai-mechanic-agent*' -name '*.jsonl' -printf '%T@ %p\n' 2>/dev/null |
+  sort -n | tail -1 | cut -d' ' -f2-)"
+if [ -n "$chat" ] && [ "$chat" != "$(cat "$base/refreshed" 2>/dev/null || true)" ] &&
+  [ -n "$(find "$chat" -mmin +60 -size +150k)" ]; then
+  echo "$chat" > "$base/refreshed"
+  systemctl --user try-restart ai-mechanic.service
+fi
+
 # Home Assistant changed version: Claude only sees new tools after a restart.
 seen="$(cat "$base/ha-version" 2>/dev/null || true)"
 if [ "$theirs" != "$seen" ]; then

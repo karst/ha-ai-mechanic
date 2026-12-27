@@ -22,6 +22,7 @@ from . import container_control, containers, dashboards, fixes, yaml_files
 from .changelog import CHANGES
 from .const import CONF_KEY, MAX_LINES, VERSION
 from .mechanic import Mechanic
+from .memory import describe_action
 from .requests import make_request
 from .scanner import IGNORABLE
 
@@ -346,9 +347,27 @@ TOOLS = [
         "Update Claude's own side on the Linux machine to the newest tested version.",
         {},
     ),
+    _tool(
+        "save_note",
+        "Save a short note for yourself, for after a restart: the topic, the last "
+        "action and its result, and open questions. Replaces the note before.",
+        {"note": {"type": "string", "description": "At most 1500 characters, no passwords"}},
+    ),
+    _tool(
+        "recall",
+        "Your note, your last changes, and the last messages Home Assistant sent the "
+        "user. Use it when you don't know what the user is talking about.",
+        {},
+        True,
+    ),
     _tool("changelog", "What changed in AI Mechanic, and which version each side runs.", {}, True),
     _tool("undo", "Undo the last change to an automation, dashboard, YAML file or compose setting.", {}),
 ]
+
+
+CHANGING = {t["name"] for t in TOOLS if not t["annotations"]["readOnlyHint"]} - {
+    "save_note"
+}
 
 
 def _optional_int(args: dict, key: str) -> int | None:
@@ -509,6 +528,10 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
         return _json(mechanic.requests) if mechanic.requests else "There are none."
     if name == "update_linux":
         return await mechanic.async_update_linux()
+    if name == "save_note":
+        return await mechanic.async_note(str(args["note"]))
+    if name == "recall":
+        return mechanic.recall()
     if name == "changelog":
         return _json(
             {
@@ -553,6 +576,8 @@ async def async_handle(
             body = {}
         if body.get("worker") is True:  # looks for jobs, says nothing about Claude
             return web.json_response(await mechanic.jobs.async_worker(body))
+        if body.get("recall") is True:  # Claude is starting
+            return web.Response(text=mechanic.recall())
         update_now = await mechanic.async_heartbeat(body)
         return web.json_response(
             {"ok": True, "version": VERSION, "update_now": update_now}
@@ -600,4 +625,9 @@ async def _tool_result(
     except Exception:
         _LOGGER.exception("Tool %s failed", name)
         text, failed = "Something went wrong. See the Home Assistant log.", True
+    if name in CHANGING:
+        await mechanic.async_remember(
+            "action",
+            describe_action(name, params.get("arguments") or {}, text, failed),
+        )
     return {"content": [{"type": "text", "text": text}], "isError": failed}

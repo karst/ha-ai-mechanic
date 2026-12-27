@@ -98,6 +98,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - In compose files, only the image version, restart policy, memory, CPU, time zone and healthcheck can be seen or changed. Your Linux user compares the file before and after, and refuses if anything else would differ. `.env` files are never opened by AI Mechanic (Docker itself does read them). The last 20 versions of changed files are in `~/ai-mechanic/compose-backups`.
 - Protect your Telegram account with two-step verification: whoever can use it can also tap Allow.
 - YAML edits keep your comments and folders. Home Assistant checks every change, and a file that causes a mistake is put back. Copies of the last 30 versions are in `ai_mechanic_backups`. Claude never sees `secrets.yaml`, and passwords written in other files are hidden. The sections `homeassistant`, `http`, `frontend`, `shell_command` and similar are off limits.
+- Claude's note, its last changes and the last messages are kept in Home Assistant, so it knows what you were doing after a restart. Passwords it recognizes are left out.
 - An automation change is checked first, and the old version is kept for **undo**. An update only starts after a backup.
 - Only allow yourself in Telegram: anyone on the allowlist can approve fixes.
 - When you chat, the details Claude looks up, such as problems and the names and states of the entities for a card, are sent to Anthropic, like any other Claude conversation.
@@ -109,4 +110,5 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - If Claude stops, you get a message after about 30 minutes. This checks that Claude is running, not that it's still signed in.
 - Claude Code's Telegram connection is a research preview and may change.
 - Claude uses the Sonnet model to save usage. You can change it in `~/.config/ai-mechanic/env`.
+- After a long chat and an hour without messages, Claude starts a fresh conversation with its notes. That uses less of your limit. An Allow button that is still open then stops working, so just ask again.
 - To see Claude working: `tmux -L ai-mechanic attach`. Leave with Ctrl+B, then D.
