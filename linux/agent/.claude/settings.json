@@ -17,6 +17,8 @@
       "Read(~/.claude/channels/telegram/inbox/**)",
       "mcp__mechanic__changelog",
       "mcp__mechanic__my_automations",
+      "mcp__mechanic__list_yaml",
+      "mcp__mechanic__read_yaml",
       "mcp__mechanic__ignored",
       "mcp__mechanic__device_controls",
       "mcp__mechanic__unignore",
@@ -36,7 +38,9 @@
       "mcp__mechanic__publish_card",
       "mcp__mechanic__remove_card",
       "mcp__mechanic__create_automation",
-      "mcp__mechanic__remove_automation"
+      "mcp__mechanic__remove_automation",
+      "mcp__mechanic__edit_yaml",
+      "mcp__mechanic__create_yaml"
     ],
     "deny": [
       "Bash",

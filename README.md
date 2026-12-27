@@ -76,6 +76,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - **calibrate the living room valve**: use a maintenance control the device offers in Home Assistant
 - **tell me when the washing machine is done**: Claude makes an automation once, and Home Assistant messages you from then on without AI
 - **what do you watch for me?**: see those automations, and remove one
+- **add Syncthing to my docker monitor**: Claude edits the right YAML file
 - **make a card with the living room temperature and lights**: see it in the Experiments dashboard first
 - **make it a graph**: change that card
 - **add the missing containers to my Resources dashboard**: Claude looks at what is there and shows an improved card first
@@ -87,6 +88,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 ## Safety
 - Claude gets its own key, which only opens the AI Mechanic tools. It has no Home Assistant login, and can't use the terminal on your Linux machine. The only files it can open without asking are the photos and files you send it in Telegram, and your keys are blocked.
 - Home Assistant enforces the off-limits list, whatever Claude tries. It refuses to change any automation that involves a lock or alarm, so fix those by hand.
+- YAML edits keep your comments and folders. Home Assistant checks every change, and a file that causes a mistake is put back. Copies of the last 30 versions are in `ai_mechanic_backups`. Claude never sees `secrets.yaml`, and passwords written in other files are hidden. The sections `homeassistant`, `http`, `frontend`, `shell_command` and similar are off limits.
 - An automation change is checked first, and the old version is kept for **undo**. An update only starts after a backup.
 - Only allow yourself in Telegram: anyone on the allowlist can approve fixes.
 - When you chat, the details Claude looks up, such as problems and the names and states of the entities for a card, are sent to Anthropic, like any other Claude conversation.
@@ -95,7 +97,6 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - Your own automations can message this chat too, with the action **AI Mechanic: Send message** (`ai_mechanic.send_message`). At most 20 per hour are sent, in case an automation runs wild.
 - The Experiments dashboard only shows for administrators. You can edit the cards there yourself, and your version is the one that gets published.
 - Cards can't include locks or alarms, or load anything from other websites. Dashboards that Home Assistant fills automatically, or that are written in YAML, can't be changed.
-- Claude can only edit automations made in the Home Assistant editor (`automations.yaml`).
 - If Claude stops, you get a message after about 30 minutes. This checks that Claude is running, not that it's still signed in.
 - Claude Code's Telegram connection is a research preview and may change.
 - Claude uses the Sonnet model to save usage. You can change it in `~/.config/ai-mechanic/env`.

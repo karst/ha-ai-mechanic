@@ -9,6 +9,7 @@ import hmac
 from http import HTTPStatus
 import json
 import logging
+from pathlib import Path
 from typing import Any
 
 from aiohttp import web
@@ -17,7 +18,7 @@ import voluptuous as vol
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from . import dashboards, fixes
+from . import dashboards, fixes, yaml_files
 from .changelog import CHANGES
 from .const import CONF_KEY, MAX_LINES, VERSION
 from .mechanic import Mechanic
@@ -159,6 +160,45 @@ TOOLS = [
         AUTOMATION,
     ),
     _tool(
+        "list_yaml",
+        "List the user's YAML files (configuration.yaml, scripts, scenes, packages), "
+        "or find which lines contain a text.",
+        {},
+        True,
+        {"search": {"type": "string", "description": "Text to look for in all files"}},
+    ),
+    _tool(
+        "read_yaml",
+        "Read one YAML file. Passwords are hidden.",
+        {"file": {"type": "string", "description": "Path from list_yaml"}},
+        True,
+        {"start_line": {"type": "integer", "description": "For the rest of a long file"}},
+    ),
+    _tool(
+        "edit_yaml",
+        "Change one piece of text in a YAML file. Home Assistant checks the result, "
+        "and the file is put back if there is a mistake.",
+        {
+            "summary": {"type": "string", "description": "What changes, in one plain sentence"},
+            "file": {"type": "string", "description": "Path from list_yaml"},
+            "old": {
+                "type": "string",
+                "description": "Exact text to replace, with its indentation. Must "
+                "occur once. Keep it small",
+            },
+            "new": {"type": "string", "description": "The text to put there"},
+        },
+    ),
+    _tool(
+        "create_yaml",
+        "Add a new package file, as <packages folder>/<topic>/<name>.yaml.",
+        {
+            "summary": {"type": "string", "description": "What it does, in one plain sentence"},
+            "file": {"type": "string"},
+            "content": {"type": "string", "description": "Complete content, with a comment on top"},
+        },
+    ),
+    _tool(
         "find_entities",
         "Find entities for a card or automation by name, area or ID. Every word has to match.",
         {"query": {"type": "string", "description": "For example living room temperature"}},
@@ -225,7 +265,7 @@ TOOLS = [
         },
     ),
     _tool("changelog", "What changed in AI Mechanic, and which version each side runs.", {}, True),
-    _tool("undo", "Undo the last change to an automation or dashboard.", {}),
+    _tool("undo", "Undo the last change to an automation, dashboard or YAML file.", {}),
 ]
 
 
@@ -303,6 +343,31 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
     if name == "remove_automation":
         await fixes.remove_automation(hass, args["entity_id"])
         return "Removed."
+    if name in ("list_yaml", "read_yaml"):
+        root = Path(hass.config.config_dir).resolve()
+        if name == "list_yaml":
+            return _json(
+                await hass.async_add_executor_job(
+                    yaml_files.list_files, root, args.get("search")
+                )
+            )
+        return await hass.async_add_executor_job(
+            yaml_files.read_file,
+            root,
+            str(args["file"]),
+            _optional_int(args, "start_line") or 1,
+        )
+    if name in ("edit_yaml", "create_yaml"):
+        if name == "edit_yaml":
+            text, undo = await yaml_files.async_edit(
+                hass, str(args["file"]), str(args["old"]), str(args["new"])
+            )
+        else:
+            text, undo = await yaml_files.async_create(
+                hass, str(args["file"]), str(args["content"])
+            )
+        await mechanic.async_changed(undo)
+        return f"{text} It can be undone."
     if name == "find_entities":
         return _json(dashboards.find_entities(hass, str(args["query"])))
     if name == "experiments":

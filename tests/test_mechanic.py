@@ -226,7 +226,7 @@ async def test_mcp_basics(hass, mechanic, hass_client_no_auth):
     init = await (await rpc(client, "initialize", {"protocolVersion": "2025-06-18"})).json()
     assert init["result"]["protocolVersion"] == "2025-06-18"
     names = {t["name"] for t in (await (await rpc(client, "tools/list")).json())["result"]["tools"]}
-    assert "update_automation" in names and len(names) == 26
+    assert "update_automation" in names and len(names) == 30
     assert (await tool(client, "scan"))[0] == "No problems."
     assert (await tool(client, "details", number=4))[1]
     assert (await tool(client, "nope"))[1]
@@ -876,3 +876,129 @@ async def test_says_so_once_if_sides_stay_different(hass, mechanic, aioclient_mo
     await _beat(client, version=VERSION)
     assert mechanic._out_of_sync_since is None
     assert VERSION in (await tool(client, "changelog"))[0]
+
+
+DOCKER = """# My containers
+input_text:
+  docker_note:  # shown on Resources
+    name: "Note"
+    max: 100
+
+input_number:
+  docker_limit:
+    name: Limit
+    min: 0
+    max: 10
+
+rest:
+  - resource: http://admin:hunter2@example.local/x
+    password: "geheim123"
+    api_token: >-
+      multi
+      line
+"""
+
+
+@pytest.fixture
+async def config(hass, mechanic, tmp_path):
+    hass.config.config_dir = str(tmp_path)
+    files = {
+        "configuration.yaml": "# Mine\nhomeassistant:\n  packages: !include_dir_named packages\n\nscript: !include scripts.yaml\n\ninput_text:\n  ntfy_1:\n    name: Ntfy 1\n    max: 255\n",
+        "scripts.yaml": "open_up:\n  alias: Open up\n  sequence:\n    - action: lock.unlock\nhello:\n  alias: Hello\n  sequence:\n    - delay: 1\n",
+        "secrets.yaml": "x: topsecret\n",
+        "packages/resource_monitor/docker_monitor.yaml": DOCKER.split("rest:")[0],
+        "packages/windows/windows_file.yaml": "input_text:\r\n  win:\r\n    max: 10\r\n",
+        "packages/private/private_rest.yaml": "rest:" + DOCKER.split("rest:")[1],
+        "custom_components/x/services.yaml": "a: 1\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(text.encode())
+    (tmp_path / "packages/link.yaml").symlink_to(tmp_path / "secrets.yaml")
+    assert await async_setup_component(hass, "input_text", {})
+    return tmp_path
+
+
+FILE = "packages/resource_monitor/docker_monitor.yaml"
+
+
+async def test_yaml_list_read_and_hide(hass, config, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    listed = json.loads((await tool(client, "list_yaml"))[0])
+    assert listed["packages_folder"] == "packages" and FILE in listed["files"]
+    assert not any(x in str(listed) for x in ("secrets", "link", "custom_components"))
+    found = json.loads((await tool(client, "list_yaml", search="docker_note"))[0])
+    assert found["matches"][0]["file"] == FILE and found["matches"][0]["line"] == 3
+    text, _ = await tool(client, "read_yaml", file="packages/private/private_rest.yaml")
+    assert not any(x in text for x in ("hunter2", "geheim", "multi", "line")) and "example.local" in text
+    for name in ("secrets.yaml", "packages/link.yaml", "../x.yaml", "/etc/passwd", ".storage/auth", "custom_components/x/services.yaml", "packages/../secrets.yaml"):
+        assert (await tool(client, "read_yaml", file=name))[1], name
+    assert "geheim" not in (await tool(client, "list_yaml", search="geheim"))[0].replace('"geheim"', "")
+
+
+async def test_yaml_edit_keeps_layout_and_undoes(hass, config, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    reload = async_mock_service(hass, "input_text", "reload")
+    before = (config / FILE).read_text()
+    text, failed = await tool(client, "edit_yaml", summary="x", file=FILE, old="    max: 100\n", new="    max: 200\n")
+    assert not failed and "active now" in text, text
+    assert (config / FILE).read_text() == before.replace("max: 100", "max: 200")  # comments kept
+    assert len(reload) == 1
+    assert [p.read_text() for p in (config / "ai_mechanic_backups").iterdir()] == [before]
+    assert not (await tool(client, "undo"))[1]
+    assert (config / FILE).read_text() == before
+    # Windows line endings stay
+    name = "packages/windows/windows_file.yaml"
+    assert not (await tool(client, "edit_yaml", summary="x", file=name, old="  win:\n    max: 10", new="  win:\n    max: 20"))[1]
+    assert (config / name).read_bytes() == b"input_text:\r\n  win:\r\n    max: 20\r\n"
+    # Edited by hand in between: undo leaves it alone
+    (config / name).write_text("input_text: {}\n")
+    assert (await tool(client, "undo"))[1]
+
+
+@pytest.mark.parametrize(
+    ("file", "old", "new", "why"),
+    [
+        (FILE, "max: 100", "max: honderd", "put back"),
+        (FILE, "max: 100", "max: [", "valid YAML"),
+        (FILE, "    ", "  ", "times"),
+        (FILE, "nope", "x", "copy it exactly"),
+        (FILE, "", "x", "copy it exactly"),
+        (FILE, "input_number:", "shell_command:\n  x: ls\ninput_number:", "off limits"),
+        (FILE, "input_number:", "sensor:\n  - platform: command_line\n    command: ls\ninput_number:", "off limits"),
+        (FILE, "input_number:", "automation:\n  - actions:\n      - action: lock.unlock\ninput_number:", "off limits"),
+        (FILE, "input_number:", "timer: !include /config/secrets.yaml\ninput_number:", "by hand"),
+        ("configuration.yaml", "  packages:", "  auth_providers: []\n  packages:", "off limits"),
+        ("configuration.yaml", "# Mine", "http:\n  use_x_frame_options: false", "off limits"),
+        ("scripts.yaml", "alias: Open up", "alias: Other", "locks or alarms"),
+        ("automations.yaml", "a", "b", "update_automation"),
+        ("packages/private/private_rest.yaml", "password: <hidden>", "password: x", "hidden"),
+    ],
+)
+async def test_yaml_bad_edits_change_nothing(hass, config, hass_client_no_auth, file, old, new, why):
+    client = await hass_client_no_auth()
+    before = {p: p.read_bytes() for p in config.rglob("*.yaml") if "backups" not in str(p)}
+    text, failed = await tool(client, "edit_yaml", summary="x", file=file, old=old, new=new)
+    assert failed and why in text, text
+    assert before == {p: p.read_bytes() for p in config.rglob("*.yaml") if "backups" not in str(p)}
+
+
+async def test_yaml_other_script_next_to_a_lock_is_fine(hass, config, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    text, failed = await tool(client, "edit_yaml", summary="x", file="scripts.yaml", old="alias: Hello", new="alias: Hi")
+    assert not failed, text
+
+
+async def test_yaml_new_package(hass, config, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    content = "# Fridge\ninput_number:\n  fridge:\n    min: 0\n    max: 5\n"
+    text, failed = await tool(client, "create_yaml", summary="x", file="packages/fridge/fridge.yaml", content=content)
+    assert not failed and "restart" in text, text
+    assert (config / "packages/fridge/fridge.yaml").read_text() == content
+    for name in ("packages/loose.yaml", "packages/a/b/c.yaml", "other/a/b.yaml", "packages/../x/y.yaml", "packages/Up/x.yaml",
+                 "packages/x/a-b.yaml", "packages/new/docker_monitor.yaml", FILE, "packages/x/y.txt", "new.yaml"):
+        assert (await tool(client, "create_yaml", summary="x", file=name, content=content))[1], name
+    assert not (await tool(client, "undo"))[1]
+    assert not (config / "packages/fridge").exists()
+    text, failed = await tool(client, "create_yaml", summary="x", file="packages/bad/bad.yaml", content="input_number:\n  a: 5\n")
+    assert failed and not (config / "packages/bad").exists()

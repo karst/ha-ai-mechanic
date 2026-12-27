@@ -28,7 +28,7 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import dashboards, fixes
+from . import dashboards, fixes, yaml_files
 from .changelog import changes_since
 from .const import (
     CLAUDE_SILENT_AFTER,
@@ -460,13 +460,17 @@ class Mechanic:
         await self._save()
 
     async def async_undo(self) -> str:
-        """Undo the last change to an automation or dashboard."""
+        """Undo the last change to an automation, dashboard or file."""
         if not (saved := self._data["undo"]):
             raise fixes.FixError("There is nothing to undo.")
         if saved.get("kind") == "card":
             await dashboards.async_unpublish(self.hass, saved)
             await self.async_changed(None)
             return "That dashboard is back to how it was before the card."
+        if saved.get("kind") == "yaml":
+            text = await yaml_files.async_undo(self.hass, saved)
+            await self.async_changed(None)
+            return text
         if saved.get("kind") == "automation":
             await fixes._remove(self.hass, saved["id"])  # noqa: SLF001
             await self.async_changed(None)

@@ -84,7 +84,8 @@ def _find(data: list[dict[str, Any]], automation_id: str) -> int:
     for index, item in enumerate(data):
         if str(item.get("id")) == automation_id:
             return index
-    raise FixError("This automation isn't in automations.yaml, so it must be edited by hand.")
+    raise FixError("This automation isn't in automations.yaml. It may be in a package: "
+        "look with list_yaml and change it with edit_yaml.")
 
 
 def _check_allowed(old: dict[str, Any], new: dict[str, Any]) -> None:

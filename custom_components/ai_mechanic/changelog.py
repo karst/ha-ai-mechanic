@@ -3,6 +3,10 @@
 from .const import VERSION
 
 CHANGES: dict[str, list[str]] = {
+    "0.10.0": [
+        "I can edit your YAML files and packages. I keep your comments and folders, "
+        "and put a file back if Home Assistant finds a mistake in it.",
+    ],
     "0.9.0": [
         "Home Assistant and my Linux side compare versions, "
         "and the one that is behind updates right away.",
