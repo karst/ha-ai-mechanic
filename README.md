@@ -110,6 +110,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - Cards can't include locks or alarms, or load anything from other websites. Dashboards that Home Assistant fills automatically, or that are written in YAML, can't be changed.
 - If Claude stops, you get a message after about 30 minutes. This checks that Claude is running, not that it's still signed in.
 - Claude Code's Telegram connection is a research preview and may change.
+- Anthropic's Telegram plugin silently drops messages with text and pictures, lists or tables together ([known issue](https://github.com/anthropics/claude-plugins-official/issues/5724)). Before Claude starts, `fix-telegram.mjs` adds the missing piece to the plugin on your machine, and keeps the original next to it. It stops doing that once the plugin can do it itself. Turn it off with `AI_MECHANIC_FIX_TELEGRAM=no` in `~/.config/ai-mechanic/env`.
 - Claude uses the Sonnet model to save usage. You can change it in `~/.config/ai-mechanic/env`.
 - After a long chat and an hour without messages, Claude starts a fresh conversation with its notes. That uses less of your limit. An Allow button that is still open then stops working, so just ask again.
 - To see Claude working: `tmux -L ai-mechanic attach`. Leave with Ctrl+B, then D.
