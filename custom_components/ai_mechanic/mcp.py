@@ -17,7 +17,8 @@ import voluptuous as vol
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from . import fixes
+from . import dashboards, fixes
+from .changelog import CHANGES
 from .const import CONF_KEY, MAX_LINES, VERSION
 from .mechanic import Mechanic
 from .scanner import IGNORABLE
@@ -134,8 +135,62 @@ TOOLS = [
         "Check the configuration and restart Home Assistant. Takes a minute or two.",
         {},
     ),
-    _tool("undo", "Undo the last automation change.", {}),
+    _tool(
+        "find_entities",
+        "Find entities for a card by name, area or ID. Every word has to match.",
+        {"query": {"type": "string", "description": "For example living room temperature"}},
+        True,
+    ),
+    _tool("experiments", "List the cards in the Experiments dashboard.", {}, True),
+    _tool(
+        "try_card",
+        "Put a card in the Experiments dashboard, where the user can look at it. "
+        "Doesn't touch any other dashboard.",
+        {
+            "title": {"type": "string", "description": "Short name of the card"},
+            "card": {
+                "type": "object",
+                "description": "Lovelace card configuration, with a type",
+            },
+        },
+        optional={
+            "replace": {
+                "type": "integer",
+                "description": "Number of the experiment to change instead of adding one",
+            }
+        },
+    ),
+    _tool(
+        "remove_card",
+        "Remove a card from the Experiments dashboard.",
+        {"number": {"type": "integer", "description": "Number of the experiment"}},
+    ),
+    _tool(
+        "list_dashboards",
+        "The dashboards and views a card can be published to.",
+        {},
+        True,
+    ),
+    _tool(
+        "publish_card",
+        "Copy a card from the Experiments dashboard to one of the user's dashboards.",
+        {
+            "summary": {
+                "type": "string",
+                "description": "Which card goes to which dashboard and view, in words",
+            },
+            "number": {"type": "integer", "description": "Number of the experiment"},
+            "dashboard": {"type": "string", "description": "From list_dashboards"},
+            "view": {"type": "integer", "description": "From list_dashboards"},
+        },
+    ),
+    _tool("changelog", "What changed in AI Mechanic in recent versions.", {}, True),
+    _tool("undo", "Undo the last automation change or published card.", {}),
 ]
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, default=str, ensure_ascii=False)
 
 
 def _lines(problems: list[tuple[int, Any]], show_all: bool) -> str:
@@ -195,6 +250,28 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
         return await fixes.use_control(hass, str(args["entity_id"]), args.get("option"))
     if name == "restart_home_assistant":
         return await mechanic.async_restart()
+    if name == "find_entities":
+        return _json(dashboards.find_entities(hass, str(args["query"])))
+    if name == "experiments":
+        return _json(await mechanic.experiments.async_list())
+    if name == "try_card":
+        replace = args.get("replace")
+        return await mechanic.experiments.async_try(
+            str(args["title"]), args["card"], None if replace is None else int(replace)
+        )
+    if name == "remove_card":
+        return await mechanic.experiments.async_remove(int(args["number"]))
+    if name == "list_dashboards":
+        return _json(await dashboards.async_list_dashboards(hass))
+    if name == "publish_card":
+        card = await mechanic.experiments.async_get(int(args["number"]))
+        undo = await dashboards.async_publish(
+            hass, card, str(args["dashboard"]), int(args["view"])
+        )
+        await mechanic.async_changed(undo)
+        return "The card is on that dashboard. It can be undone."
+    if name == "changelog":
+        return _json(dict(list(CHANGES.items())[:3]))
     if name == "ignore":
         return await mechanic.async_ignore(str(args["what"]), str(args["text"]))
     if name == "ignored":

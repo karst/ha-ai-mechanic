@@ -17,6 +17,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, STATE_OFF
 from homeassistant.config import async_check_ha_config_file
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import (
     async_call_later,
@@ -26,7 +27,8 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import fixes
+from . import dashboards, fixes
+from .changelog import changes_since
 from .const import (
     CLAUDE_SILENT_AFTER,
     CONF_AUTO_FIX,
@@ -41,6 +43,7 @@ from .const import (
     DOMAIN,
     MAX_LINES,
     TESTED_COMMIT_URL,
+    VERSION,
 )
 from .hot_reload import async_hot_reload
 from .scanner import IGNORABLE, Problem, async_scan, find_urgent, is_own_update, problem_ignored
@@ -87,6 +90,7 @@ class Mechanic:
         self.hass = hass
         self.entry = entry
         self.handle: Callable[[str, web.Request], Awaitable[web.Response]]
+        self.experiments = dashboards.Experiments(hass)
         self.problems: list[Problem] = []
         self.last_scan: datetime | None = None
         self.listeners: list[Callable[[], None]] = []
@@ -104,6 +108,7 @@ class Mechanic:
 
     async def async_start(self) -> None:
         """Load memory and start the timers."""
+        stored = await self._store.async_load()
         self._data = {
             "known": {},
             "numbers": [],
@@ -112,8 +117,15 @@ class Mechanic:
             "updating": None,
             "ignored": [],
             "restarting": False,
-            **(await self._store.async_load() or {}),
+            **(stored or {}),
         }
+        # Someone who has just installed this doesn't need the history.
+        self._data.setdefault("told_version", None if stored else VERSION)
+        try:
+            await self.experiments.async_start()
+        except HomeAssistantError as err:
+            _LOGGER.warning("The Experiments dashboard isn't available: %s", err)
+        self.entry.async_on_unload(self.experiments.stop)
         if self.option(CONF_DAILY, True):
             at = dt_util.parse_time(self.option(CONF_SCAN_TIME, DEFAULT_SCAN_TIME))
             self.entry.async_on_unload(
@@ -208,13 +220,18 @@ class Mechanic:
                         self._data["known"].pop(pid, None)
             new, fixed = self._compare(self.problems)
             text = None
-            if new or fixed or done:
+            news = changes_since(self._data["told_version"])
+            self._data["told_version"] = VERSION
+            if new or fixed or done or news:
                 parts = []
                 if new:
                     self._number(new)
                     parts.append(format_list(new, f"{_things(len(new))} today"))
                 parts += [f"✅ {line}" for line in done]
                 parts += [f"✅ Solved: {title}" for title in fixed]
+                if news:
+                    parts.append("🆕 New in AI Mechanic:")
+                    parts += [f"• {line}" for line in news[:MAX_LINES]]
                 text = "\n".join(parts)
             await self._save()
         if text:
@@ -357,9 +374,13 @@ class Mechanic:
         await self._save()
 
     async def async_undo(self) -> str:
-        """Undo the last automation change."""
+        """Undo the last automation change or published card."""
         if not (saved := self._data["undo"]):
             raise fixes.FixError("There is nothing to undo.")
+        if saved.get("kind") == "card":
+            await dashboards.async_unpublish(self.hass, saved)
+            await self.async_changed(None)
+            return "The card is off that dashboard again."
         await fixes.undo(self.hass, saved)
         await self.async_changed(None)
         return "The previous version is back."

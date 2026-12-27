@@ -1,0 +1,35 @@
+"""What changed, in words for the person who uses it. Newest first."""
+
+from .const import VERSION
+
+CHANGES: dict[str, list[str]] = {
+    "0.6.0": [
+        "Ask me for a dashboard card. I put it in the Experiments dashboard, "
+        "and publish it where you want once you like it.",
+        "The daily report tells you what changed in me.",
+    ],
+    "0.5.0": ["I can update without restarting Home Assistant."],
+    "0.4.0": [
+        "I update myself after the tests pass.",
+        "You can ask me to restart Home Assistant.",
+    ],
+    "0.3.0": ["I can use maintenance controls, such as Calibrate."],
+    "0.2.0": [
+        "You can tell me what to ignore.",
+        "Scans are shorter, with related problems grouped.",
+    ],
+}
+
+
+def changes_since(told: str | None) -> list[str]:
+    """Return what is new since a version. Only the latest if that is unknown."""
+    if told == VERSION:
+        return []
+    if told not in CHANGES:
+        return CHANGES.get(VERSION, [])
+    new = []
+    for version, lines in CHANGES.items():
+        if version == told:
+            break
+        new += lines
+    return new

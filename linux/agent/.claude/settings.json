@@ -9,6 +9,11 @@
       "mcp__mechanic__details",
       "mcp__mechanic__get_automation",
       "mcp__mechanic__reload_integration",
+      "mcp__mechanic__find_entities",
+      "mcp__mechanic__experiments",
+      "mcp__mechanic__try_card",
+      "mcp__mechanic__list_dashboards",
+      "mcp__mechanic__changelog",
       "mcp__mechanic__ignored",
       "mcp__mechanic__device_controls",
       "mcp__mechanic__unignore",
@@ -23,7 +28,9 @@
       "mcp__mechanic__undo",
       "mcp__mechanic__ignore",
       "mcp__mechanic__use_control",
-      "mcp__mechanic__restart_home_assistant"
+      "mcp__mechanic__restart_home_assistant",
+      "mcp__mechanic__publish_card",
+      "mcp__mechanic__remove_card"
     ],
     "deny": [
       "Bash",

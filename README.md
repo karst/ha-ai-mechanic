@@ -72,17 +72,23 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - **ignore Google Maps batteries**: stop hearing about something
 - **what do you ignore?**: see that list, and turn something back on
 - **calibrate the living room valve**: use a maintenance control the device offers in Home Assistant
+- **make a card with the living room temperature and lights**: see it in the Experiments dashboard first
+- **make it a graph**: change that card
+- **put card 1 on my phone dashboard**: publish it, after your tap on Allow
+- **what's new?**: see what changed in AI Mechanic
 - **restart**: restart Home Assistant after a check
-- **undo**: put the last automation change back
+- **undo**: put the last automation change back, or take the last published card off
 
 ## Safety
 - Claude gets its own key, which only opens the AI Mechanic tools. It has no Home Assistant login, and can't use the terminal or files on your Linux machine.
 - Home Assistant enforces the off-limits list, whatever Claude tries. It refuses to change any automation that involves a lock or alarm, so fix those by hand.
 - An automation change is checked first, and the old version is kept for **undo**. An update only starts after a backup.
 - Only allow yourself in Telegram: anyone on the allowlist can approve fixes.
-- When you chat, the problem details Claude looks up are sent to Anthropic, like any other Claude conversation.
+- When you chat, the details Claude looks up, such as problems and the names and states of the entities for a card, are sent to Anthropic, like any other Claude conversation.
 
 ## Good to know
+- The Experiments dashboard only shows for administrators. You can edit the cards there yourself, and your version is the one that gets published.
+- Cards can't include locks or alarms, or load anything from other websites. Dashboards that Home Assistant fills automatically, or that are written in YAML, can't be changed.
 - Claude can only edit automations made in the Home Assistant editor (`automations.yaml`).
 - If Claude stops, you get a message after about 30 minutes. This checks that Claude is running, not that it's still signed in.
 - Claude Code's Telegram connection is a research preview and may change.
