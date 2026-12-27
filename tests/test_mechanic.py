@@ -229,7 +229,7 @@ async def test_mcp_basics(hass, mechanic, hass_client_no_auth):
     init = await (await rpc(client, "initialize", {"protocolVersion": "2025-06-18"})).json()
     assert init["result"]["protocolVersion"] == "2025-06-18"
     names = {t["name"] for t in (await (await rpc(client, "tools/list")).json())["result"]["tools"]}
-    assert "update_automation" in names and len(names) == 40
+    assert "update_automation" in names and len(names) == 42
     assert (await tool(client, "scan"))[0] == "No problems."
     assert (await tool(client, "details", number=4))[1]
     assert (await tool(client, "nope"))[1]
@@ -1395,3 +1395,49 @@ async def test_memory(hass, mechanic, aioclient_mock, hass_client_no_auth):
         await mechanic.async_tell("m" * 3000)
     assert len(mechanic.recall()) < 9500
     assert (await tool(client, "save_note", note="n" * 1501))[1] and (await tool(client, "save_note", note=" "))[1]
+
+
+async def test_notifications(hass, mechanic, hass_client_no_auth):
+    from homeassistant.components import persistent_notification as pn
+
+    client = await hass_client_no_auth()
+    assert json.loads((await tool(client, "read_notifications"))[0]) == {"count": 0, "notifications": []}
+    # The way hOn writes them: one long notification for every program
+    for i in range(30):
+        name = "iot_wash_dark" if i == 7 else f"program_{i}"
+        extra = "permanentPressStatus: ['0', '1'] - Default: 0\n" if i == 7 else ""
+        text = "#### Parameters:\n" + "".join(f"option{n}: \t\t[0 - 5] - Default: 1 - Step: 1\n" for n in range(40))
+        pn.async_create(hass, f"{text}{extra}nightWashStatus: ['0', '1']\napi_token: abc123", f"Program [{name}]")
+    pn.async_create(hass, "Login attempt from 1.2.3.4", "Login attempt failed", "http-login")
+    data = json.loads((await tool(client, "read_notifications"))[0])
+    assert data["count"] == 31 and len(data["titles"]) == 31 and "note" in data
+    text, _ = await tool(client, "read_notifications", title="iot_wash_dark")
+    assert "permanentPressStatus" in text and "option39" in text and "abc123" not in text
+    text, _ = await tool(client, "read_notifications", title="iot_wash_dark", search="PRESS")
+    found = json.loads(text)["notifications"][0]["text"]
+    assert "permanentPressStatus" in found and len(found.splitlines()) == 3
+    assert json.loads((await tool(client, "read_notifications", search="permanentpress"))[0])["count"] == 1
+    assert json.loads((await tool(client, "read_notifications", search="abc123"))[0])["count"] == 0
+
+    # The daily report mentions them in one line, and not again
+    report = await mechanic.async_report()
+    assert "🔐" in report and "30 notifications are waiting" in report and len(report.splitlines()) == 3
+    assert await mechanic.async_report() is None
+
+    for wrong in ({"title": "Program", "count": 29}, {"title": "Pr", "count": 30}, {"title": "", "count": 31},
+                  {"title": "Login", "count": 1}, {"title": "http-login", "count": 1}, {"title": "nope", "count": 0}):
+        assert (await tool(client, "dismiss_notifications", **wrong))[1], wrong
+    assert json.loads((await tool(client, "read_notifications"))[0])["count"] == 31
+    assert (await tool(client, "dismiss_notifications", title="Program [", count=30)) == ("Dismissed 30.", False)
+    assert json.loads((await tool(client, "read_notifications"))[0])["notifications"][0]["id"] == "http-login"
+
+
+async def test_own_and_ignored_notifications_stay_out_of_the_report(hass, mechanic):
+    from homeassistant.components import persistent_notification as pn
+
+    pn.async_create(hass, "x", "AI Mechanic")
+    assert await mechanic.async_scan_now() == []
+    pn.async_create(hass, "x", "Something new")
+    assert [p.title for p in await mechanic.async_scan_now()] == ['There is a notification: "Something new".']
+    await mechanic.async_ignore("notifications", "Something")
+    assert mechanic.problems == []

@@ -57,6 +57,7 @@ IGNORABLE = {
     "update": {"updates"},
     "repair": {"repair"},
     "log_errors": {"log_errors"},
+    "notifications": {"notifications"},
 }
 # Batteries of phones and people, not of things in the house.
 PHONE_PLATFORMS = {"mobile_app", "google_maps", "icloud", "life360", "owntracks"}
@@ -518,6 +519,44 @@ async def _repairs(hass: HomeAssistant) -> list[Problem]:
     return found
 
 
+def _notifications(hass: HomeAssistant) -> list[Problem]:
+    # Imported here, because that module needs this package to be loaded first.
+    from .notifications import OWN_TITLE, SECURITY, current
+
+    found = []
+    waiting = [n for n in current(hass) if n["title"] != OWN_TITLE]
+    if security := [n for n in waiting if n["id"] in SECURITY]:
+        found.append(
+            Problem(
+                "login_warning",
+                "login_warning",
+                NORMAL,
+                "🔐",
+                "Home Assistant warns about a failed login. Was that you?",
+                {"notifications": security},
+                members=[f"{n['id']}@{n['created']}" for n in security],
+                tell_when_fixed=False,
+            )
+        )
+    if others := [n for n in waiting if n["id"] not in SECURITY]:
+        count = len(others)
+        found.append(
+            Problem(
+                "notifications",
+                "notifications",
+                MINOR,
+                "🔔",
+                f'There is a notification: "{others[0]["title"][:60]}".'
+                if count == 1
+                else f"{count} notifications are waiting in Home Assistant.",
+                {"titles": [n["title"] for n in others[:40]]},
+                members=[n["id"] for n in others],
+                tell_when_fixed=False,
+            )
+        )
+    return found
+
+
 def _log_errors(hass: HomeAssistant, skip_domains: set[str]) -> list[Problem]:
     handler = hass.data.get("system_log")
     if not handler:
@@ -587,6 +626,7 @@ async def async_scan(
         *_batteries(hass, battery_threshold),
         *_updates(hass, rules),
         *await _repairs(hass),
+        *_notifications(hass),
         *_log_errors(hass, {d for p in integrations for d in p.details["integrations"]}),
     ]
     problems = urgent + [

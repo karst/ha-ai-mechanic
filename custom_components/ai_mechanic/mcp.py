@@ -18,7 +18,7 @@ import voluptuous as vol
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from . import container_control, containers, dashboards, fixes, yaml_files
+from . import container_control, containers, dashboards, fixes, notifications, yaml_files
 from .changelog import CHANGES
 from .const import CONF_KEY, MAX_LINES, VERSION
 from .mechanic import Mechanic
@@ -360,6 +360,28 @@ TOOLS = [
         {},
         True,
     ),
+    _tool(
+        "read_notifications",
+        "Read the notifications in Home Assistant, newest first. With search, only "
+        "the lines that contain it.",
+        {},
+        True,
+        {
+            "title": {"type": "string", "description": "Only those with this in the title"},
+            "search": {"type": "string", "description": "Text to look for in them"},
+        },
+    ),
+    _tool(
+        "dismiss_notifications",
+        "Dismiss all notifications with a text in their title.",
+        {
+            "title": {"type": "string", "description": "Text in the title, or the exact id"},
+            "count": {
+                "type": "integer",
+                "description": "How many that are, from read_notifications",
+            },
+        },
+    ),
     _tool("changelog", "What changed in AI Mechanic, and which version each side runs.", {}, True),
     _tool("undo", "Undo the last change to an automation, dashboard, YAML file or compose setting.", {}),
 ]
@@ -532,6 +554,10 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
         return await mechanic.async_note(str(args["note"]))
     if name == "recall":
         return mechanic.recall()
+    if name == "read_notifications":
+        return _json(notifications.read(hass, args.get("title"), args.get("search")))
+    if name == "dismiss_notifications":
+        return notifications.dismiss(hass, str(args["title"]), int(args["count"]))
     if name == "changelog":
         return _json(
             {

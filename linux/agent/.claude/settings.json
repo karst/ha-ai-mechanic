@@ -19,6 +19,7 @@
       "Read(~/.claude/channels/telegram/inbox/**)",
       "mcp__mechanic__save_note",
       "mcp__mechanic__recall",
+      "mcp__mechanic__read_notifications",
       "mcp__mechanic__changelog",
       "mcp__mechanic__update_linux",
       "mcp__mechanic__request_ability",
@@ -52,7 +53,8 @@
       "mcp__mechanic__create_yaml",
       "mcp__mechanic__control_container",
       "mcp__mechanic__update_project",
-      "mcp__mechanic__change_compose"
+      "mcp__mechanic__change_compose",
+      "mcp__mechanic__dismiss_notifications"
     ],
     "deny": [
       "Bash",

@@ -3,6 +3,10 @@
 from .const import VERSION
 
 CHANGES: dict[str, list[str]] = {
+    "0.17.0": [
+        "I can read and search the notifications in Home Assistant, and dismiss "
+        "them if you want. New ones are in the daily report.",
+    ],
     "0.16.0": [
         "I remember what we were doing, also after a restart.",
         "After a long chat and an hour of quiet, I start fresh, which saves usage.",

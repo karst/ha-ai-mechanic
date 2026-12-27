@@ -84,6 +84,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - **make it a graph**: change that card
 - **add the missing containers to my Resources dashboard**: Claude looks at what is there and shows an improved card first
 - **put card 1 on my phone dashboard**: publish it, after your tap on Allow
+- **any notifications?** or **dismiss the hOn ones**: read, search and clear the notifications in Home Assistant
 - **what do you still need?**: see the requests for abilities Claude was missing. When it can't do something, it writes one that you can paste to whoever maintains this repository
 - **update your Linux side**: do it now, instead of waiting for a quiet moment
 - **what's new?**: see what changed in AI Mechanic
