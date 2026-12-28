@@ -63,6 +63,50 @@ IGNORABLE = {
 PHONE_PLATFORMS = {"mobile_app", "google_maps", "icloud", "life360", "owntracks"}
 
 
+# After a switch goes on again, its lights need a moment to come back.
+CONDITION_GRACE = 600
+
+
+def active_rules(hass: HomeAssistant, rules: Rules) -> Rules:
+    """Leave out the rules whose condition doesn't hold now."""
+    return [r for r in rules if _holds(hass, r)]
+
+
+def _holds(hass: HomeAssistant, rule: dict[str, str]) -> bool:
+    if "entity_id" not in rule:
+        return True
+    if (state := hass.states.get(rule["entity_id"])) is None:
+        return False
+    if state.state.lower() == rule["state"].lower():
+        return True
+    return state.state != STATE_UNAVAILABLE and _age(state) < CONDITION_GRACE
+
+
+def describe_rule(hass: HomeAssistant, rule: dict[str, str]) -> str:
+    """Return a rule of the ignore list in words."""
+    text = f"{rule['what']}: name contains '{rule['text']}'"
+    if "entity_id" not in rule:
+        return text
+    state = hass.states.get(rule["entity_id"])
+    now = f"now {state.state}" if state else "which no longer exists, so this does nothing"
+    name = state.name if state else rule["entity_id"]
+    return f"{text}, only while {name} is {rule['state']} ({now})"
+
+
+def any_offline(hass: HomeAssistant, device_ids: list[str]) -> bool:
+    """Return whether one of these devices is still offline."""
+    registry = er.async_get(hass)
+    for device_id in device_ids:
+        states = [
+            state
+            for e in er.async_entries_for_device(registry, device_id)
+            if e.domain not in PASSIVE_DOMAINS and (state := hass.states.get(e.entity_id))
+        ]
+        if states and all(s.state == STATE_UNAVAILABLE for s in states):
+            return True
+    return False
+
+
 def is_ignored(rules: Rules, what: str, name: str) -> bool:
     """Return whether the user doesn't want to hear about this."""
     return any(

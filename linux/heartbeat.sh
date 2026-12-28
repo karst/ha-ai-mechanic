@@ -29,6 +29,7 @@ fi
 # Home Assistant is ahead: fetch the newest tested version now.
 if [ "$theirs" != "$ours" ] && [ "$(printf '%s\n%s\n' "$ours" "$theirs" | sort -V | tail -1)" = "$theirs" ]; then
   systemctl --user start --no-block ai-mechanic-update.service
+  [ "$auto" = false ] || exit 0 # it restarts Claude too, so don't do that here
 fi
 
 # After a long chat and an hour of quiet, start a fresh one. Claude gets its
@@ -44,7 +45,7 @@ fi
 # This chat misses new tools. Don't wait long, but try only once for a version.
 if grep -qE '"new_tools": *true' <<< "$answer" &&
   [ "$theirs" != "$(cat "$base/tools-version" 2>/dev/null || true)" ]; then
-  bash "$base/quiet.sh" 2 || exit 0 # in use, so next time
+  bash "$base/quiet.sh" || exit 0 # in use, so next time
   echo "$theirs" > "$base/tools-version"
   echo "$theirs" > "$base/ha-version"
   systemctl --user try-restart ai-mechanic.service

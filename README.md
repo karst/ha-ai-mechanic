@@ -72,6 +72,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - **fix 1**: Claude says what will change, and you tap Allow
 - **show me the rest**: see more than the top five
 - **ignore Google Maps batteries**: stop hearing about something
+- **ignore the studio lights while the wall switch is off**: only hear about them when they should work
 - **what do you ignore?**: see that list, and turn something back on
 - **test the ice maker automation**: Claude switches the plug off and on again, after your tap on Allow, and checks what happened
 - **calibrate the living room valve**: use a maintenance control the device offers in Home Assistant

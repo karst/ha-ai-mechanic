@@ -1675,3 +1675,82 @@ async def test_fresh_chat(hass, mechanic, aioclient_mock, hass_client_no_auth):
         await mechanic._watch(None)
         await hass.async_block_till_done(wait_background_tasks=True)
         assert len(sent(aioclient_mock)) == count + 1
+
+
+async def test_ignore_only_while_a_condition_holds(hass, mechanic, freezer, aioclient_mock, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    entry = await _broken(hass, [True])
+    devices, entities = dr.async_get(hass), er.async_get(hass)
+    lights = {}
+    for i, name in enumerate(("Front studio light", "Back left studio light", "Back right studio light", "Hue dimmer switch 1")):
+        device = devices.async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={("demo_x", str(i))}, name=name)
+        lights[name] = entities.async_get_or_create(
+            "switch", "demo_x", str(i), config_entry=entry, device_id=device.id).entity_id
+        hass.states.async_set(lights[name], "unavailable")
+    rocker = "light.rocker"
+    hass.states.async_set(rocker, "off", {"friendly_name": "Rocker"})
+    freezer.tick(4000)
+    assert "4 Hue devices are offline" in await mechanic.async_report()
+
+    rule = {"what": "device_offline", "text": "studio light", "while_entity": rocker, "while_state": "off"}
+    text, failed = await tool(client, "ignore", **rule)
+    assert not failed and "only while Rocker is off (now off)" in text
+    # Only the dimmer is left, and the rest isn't called solved
+    text = await mechanic.async_report()
+    assert text == "1 thing today\n1. 🔌 Hue dimmer switch 1 is offline. Check its power or battery."
+    assert await mechanic.async_report() is None
+
+    # On: the lights get a moment to come back. After that, it's a real fault
+    hass.states.async_set(rocker, "on", {"friendly_name": "Rocker"})
+    assert len(await mechanic.async_scan_now()) == 1
+    freezer.tick(700)
+    assert [p.title for p in await mechanic.async_scan_now()] == ["4 Hue devices are offline."]
+    assert "(now on)" in (await tool(client, "ignored"))[0]
+    # Off again, or the lights work: nothing to say about them
+    hass.states.async_set(rocker, "off", {"friendly_name": "Rocker"})
+    assert len(await mechanic.async_scan_now()) == 1
+    await hass.config_entries.async_reload(mechanic.entry.entry_id)
+    mechanic = hass.data[DOMAIN]
+    assert "studio light" in (await tool(client, "ignored"))[0]
+    for state in ("unavailable", None):  # then it can't be known, so it is reported
+        hass.states.async_set(rocker, state) if state else hass.states.async_remove(rocker)
+        assert [p.kind for p in await mechanic.async_scan_now()] == ["devices_offline"]
+    assert "no longer exists" in (await tool(client, "ignored"))[0]
+
+    for change in ({"while_entity": "light.nope"}, {"while_state": ""}, {"while_entity": ""}):
+        assert (await tool(client, "ignore", **{**rule, **change}))[1], change
+    assert not (await tool(client, "ignore", what="battery", text="remote"))[1]
+    hass.states.async_set(rocker, "off")
+    text, failed = await tool(client, "ignore", **{**rule, "what": "battery", "text": "remote"})
+    assert failed and "number 2" in text
+    assert "Reported again: device_offline" in (await tool(client, "unignore", number=1))[0]
+
+
+async def test_group_that_is_really_solved(hass, mechanic, freezer):
+    entry = await _broken(hass, [True])
+    ids = []
+    for i in range(4):
+        device = dr.async_get(hass).async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={("demo_x", str(i))}, name=f"Plug {i}")
+        ids.append(er.async_get(hass).async_get_or_create(
+            "switch", "demo_x", str(i), config_entry=entry, device_id=device.id).entity_id)
+        hass.states.async_set(ids[-1], "unavailable")
+    freezer.tick(4000)
+    assert "4 Hue devices" in await mechanic.async_report()
+    for entity_id in ids:
+        hass.states.async_set(entity_id, "on")
+    assert await mechanic.async_report() == "✅ Solved: 4 Hue devices are offline."
+
+
+async def test_linux_side_that_does_not_update(hass, mechanic, aioclient_mock):
+    mechanic.stored["claude_version"] = "0.23.0"
+    mechanic._last_beat = 1e12
+    with patch("custom_components.ai_mechanic.container_control.READY_WITHIN", 0):
+        await mechanic.async_update_rest(True)
+    await mechanic._watch(None)
+    assert not sent(aioclient_mock)
+    mechanic._linux_asked -= 1000
+    await mechanic._watch(None)
+    await mechanic._watch(None)
+    assert len(sent(aioclient_mock)) == 1 and "still on 0.23.0" in sent(aioclient_mock)[0]

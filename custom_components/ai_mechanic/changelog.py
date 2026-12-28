@@ -3,6 +3,11 @@
 from .const import VERSION
 
 CHANGES: dict[str, list[str]] = {
+    "0.27.0": [
+        "I can ignore something only while a condition holds, such as lights that are "
+        "offline because their wall switch is off.",
+        "My Linux side no longer falls behind when you keep chatting.",
+    ],
     "0.26.0": [
         "I can switch a plug, light or helper off and on to test an automation, after "
         "your tap on Allow. It always comes back on.",

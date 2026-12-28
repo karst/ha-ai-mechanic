@@ -58,7 +58,17 @@ from .hot_reload import async_hot_reload
 from .installer import Checked
 from .memory import add_event, make_note, recall
 from .requests import add_request
-from .scanner import IGNORABLE, Problem, async_scan, find_urgent, is_own_update, problem_ignored
+from .scanner import (
+    IGNORABLE,
+    Problem,
+    active_rules,
+    any_offline,
+    async_scan,
+    describe_rule,
+    find_urgent,
+    is_own_update,
+    problem_ignored,
+)
 from .switching import async_finish
 
 _LOGGER = logging.getLogger(__name__)
@@ -93,6 +103,7 @@ def format_list(problems: list[Problem], heading: str) -> str:
 
 REPORT_EXPECTED_WITHIN = 720  # it reports every 5 minutes
 CATCH_UP_AFTER = 90
+LINUX_UPDATES_WITHIN = 900
 FRESH_WITHIN = 480  # it waits for the answer, at most 5 minutes
 NOT_IN_BACKGROUND = (
     "Claude is probably running in a window that was opened by hand. Someone has to "
@@ -139,6 +150,7 @@ class Mechanic:
         self._started = time.monotonic()
         self._last_beat: float | None = None
         self._linux_update: str | None = None  # None, "asked" or "sent"
+        self._linux_asked: float | None = None
         self._pulled_for: str | None = None
         self._out_of_sync_since: float | None = None
         self._out_of_sync_told = False
@@ -328,7 +340,7 @@ class Mechanic:
         self.problems = await async_scan(
             self.hass,
             int(self.option(CONF_BATTERY, DEFAULT_BATTERY)),
-            self._data["ignored"],
+            active_rules(self.hass, self._data["ignored"]),
         )
         self.last_scan = dt_util.utcnow()
         for listener in self.listeners:
@@ -399,13 +411,17 @@ class Mechanic:
             or set(p.members) - set(known[p.id]["members"])
         ]
         current = {p.id for p in problems}
+        rules = active_rules(self.hass, self._data["ignored"])
         fixed = [
             k["title"]
             for i, k in known.items()
             if i not in current
             and k["tell"]
-            and not problem_ignored(
-                self._data["ignored"], k.get("kind", ""), k["title"]
+            and not problem_ignored(rules, k.get("kind", ""), k["title"])
+            # Some of a group can be ignored now, or be listed one by one.
+            and not (
+                k.get("kind") == "devices_offline"
+                and any_offline(self.hass, k["members"])
             )
         ]
         self._data["known"] = {p.id: self._remember(p) for p in problems}
@@ -457,6 +473,16 @@ class Mechanic:
         ):
             self._fresh_since = None
             messages.append(f"⚠️ I couldn't start a fresh chat. {NOT_IN_BACKGROUND}")
+        if (
+            self._linux_asked is not None
+            and time.monotonic() - self._linux_asked > LINUX_UPDATES_WITHIN
+        ):
+            self._linux_update = self._linux_asked = None
+            messages.append(
+                f"⚠️ My Linux side didn't update, it's still on {self.claude_version}. "
+                "Run this there to see why:\nsystemctl --user start ai-mechanic-update; "
+                "journalctl --user -u ai-mechanic-update -u ai-mechanic-heartbeat -n 20 --no-pager"
+            )
         if late := await self.jobs.async_check_late():
             messages.append(late)
         for message in messages:
@@ -526,13 +552,14 @@ class Mechanic:
             elif nothing_new:
                 await self.async_tell(f"✅ Both my halves have the newest version, {VERSION}.")
             return
+        self._linux_asked = time.monotonic()
         self._linux_update = "asked"  # with the next report, if it can't be done at once
         try:
             await self.jobs.async_wait_ready()
             await self.jobs.async_ask("update_self")
         except fixes.FixError:
             if not self._reports() and time.monotonic() - self._started > REPORT_EXPECTED_WITHIN:
-                self._linux_update = None
+                self._linux_update = self._linux_asked = None
                 await self.async_tell(f"⚠️ I can't reach my Linux side. {NOT_IN_BACKGROUND}")
             return
         if self._linux_update == "asked":
@@ -571,7 +598,7 @@ class Mechanic:
         await self._compare_versions(body)
         if self.claude_version == VERSION:
             if self._linux_update:
-                self._linux_update = None
+                self._linux_update = self._linux_asked = None
                 await self.async_tell(f"✅ My Linux side is on {VERSION} too.")
                 # Its update restarts the chat. This is for when it was up to date.
                 self.entry.async_create_background_task(
@@ -665,20 +692,34 @@ class Mechanic:
         """Return the ignore list."""
         return self._data["ignored"]
 
-    async def async_ignore(self, what: str, text: str) -> str:
-        """Stop reporting something."""
+    async def async_ignore(
+        self, what: str, text: str, entity_id: str | None = None, state: str | None = None
+    ) -> str:
+        """Stop reporting something, always or while an entity has a state."""
         text = text.strip()
         if what != "any" and what not in IGNORABLE:
             raise fixes.FixError("That kind of problem can't be ignored.")
         if len(text) < 3:
             raise fixes.FixError("Use at least three letters of the name.")
         rule = {"what": what, "text": text}
+        if entity_id or state:
+            state = (state or "").strip()
+            if not entity_id or not state or len(state) > 60:
+                raise fixes.FixError("A condition needs both an entity and its state.")
+            if self.hass.states.get(entity_id) is None:
+                raise fixes.FixError(f"{entity_id} doesn't exist. Use find_entities.")
+            if rule in self.ignored:
+                number = self.ignored.index(rule) + 1
+                raise fixes.FixError(
+                    f"That is ignored always, as number {number}. Use unignore first."
+                )
+            rule |= {"entity_id": entity_id, "state": state}
         if rule not in self.ignored:
             self.ignored.append(rule)
             await self._save()
         async with self._lock:
             await self._scan()
-        return f"Ignored from now on: {what}, name contains '{text}'."
+        return f"Ignored from now on: {describe_rule(self.hass, rule)}."
 
     async def async_unignore(self, number: int) -> str:
         """Report something again."""
@@ -686,7 +727,7 @@ class Mechanic:
             raise fixes.FixError("There is no such number on the ignore list.")
         rule = self.ignored.pop(number - 1)
         await self._save()
-        return f"Reported again: {rule['what']}, name contains '{rule['text']}'."
+        return f"Reported again: {describe_rule(self.hass, rule)}."
 
     @property
     def requests(self) -> list[dict[str, str]]:

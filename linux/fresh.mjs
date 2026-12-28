@@ -55,6 +55,12 @@ export function answered(text) {
   return false;
 }
 
+// Whether the last answer in the newest chat is finished, so nothing waits for Allow.
+export function finished(home) {
+  const chat = newestChat(home);
+  return !chat || answered(tail(chat.file));
+}
+
 export async function startFresh({
   home = process.env.HOME,
   wait = sleep,
@@ -75,3 +81,5 @@ export async function startFresh({
   }
   restart();
 }
+
+if (import.meta.main) process.exit(finished(process.env.HOME) ? 0 : 1);

@@ -37,7 +37,8 @@ mkdir -p "$HOME/.config/ai-mechanic" "$HOME/.config/systemd/user" \
 printf 'AI_MECHANIC_URL=%s\nAI_MECHANIC_KEY=%s\nAI_MECHANIC_MODEL=sonnet\n' "$url" "$key" \
   > "$HOME/.config/ai-mechanic/env"
 printf 'TELEGRAM_BOT_TOKEN=%s\n' "$token" > "$HOME/.claude/channels/telegram/.env"
-cp -r "$here/agent" "$here/run.sh" "$here/heartbeat.sh" "$here/auto-update.sh" "$here/quiet.sh" "$here/context.sh" "$here/jobs.sh" "$here/jobs.mjs" "$here/compose-edit.mjs" "$here/bluetooth.mjs" "$here/fresh.mjs" "$here/fix-telegram.mjs" "$here/telegram-rich.mjs" "$HOME/ai-mechanic/"
+# New files instead of writing into the old ones, because some are running now.
+cp -r --remove-destination "$here/agent" "$here/run.sh" "$here/heartbeat.sh" "$here/auto-update.sh" "$here/quiet.sh" "$here/context.sh" "$here/jobs.sh" "$here/jobs.mjs" "$here/compose-edit.mjs" "$here/bluetooth.mjs" "$here/fresh.mjs" "$here/fix-telegram.mjs" "$here/telegram-rich.mjs" "$HOME/ai-mechanic/"
 chmod 700 "$HOME/ai-mechanic/"*.sh
 sed -nE 's/.*"version": *"([^"]+)".*/\1/p' "$here/../custom_components/ai_mechanic/manifest.json" > "$HOME/ai-mechanic/release"
 cp "$here"/systemd/* "$HOME/.config/systemd/user/"

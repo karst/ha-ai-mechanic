@@ -36,7 +36,7 @@ from .const import CONF_KEY, MAX_LINES, VERSION
 from .mechanic import Mechanic
 from .memory import describe_action
 from .requests import make_request
-from .scanner import IGNORABLE
+from .scanner import IGNORABLE, describe_rule
 
 _LOGGER = logging.getLogger(__name__)
 PROTOCOLS = ("2025-06-18", "2025-03-26", "2025-11-25")
@@ -165,6 +165,14 @@ TOOLS = [
                 "type": "string",
                 "description": "Part of the name to ignore, for example Google Maps",
             },
+        },
+        optional={
+            "while_entity": {
+                "type": "string",
+                "description": "Only ignore while this entity has the state while_state, "
+                "for example light.studio_switch",
+            },
+            "while_state": {"type": "string", "description": "For example off"},
         },
     ),
     _tool("ignored", "Show the ignore list, numbered.", {}, True),
@@ -726,10 +734,12 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
             }
         )
     if name == "ignore":
-        return await mechanic.async_ignore(str(args["what"]), str(args["text"]))
+        return await mechanic.async_ignore(
+            str(args["what"]), str(args["text"]), args.get("while_entity"), args.get("while_state")
+        )
     if name == "ignored":
         return "\n".join(
-            f"{n}. {r['what']}: name contains '{r['text']}'"
+            f"{n}. {describe_rule(hass, r)}"
             for n, r in enumerate(mechanic.ignored, 1)
         ) or "Nothing is ignored."
     if name == "unignore":

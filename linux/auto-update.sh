@@ -27,7 +27,7 @@ main() {
     return 0
   fi
 
-  # Don't cut off a conversation: wait until it has been quiet for 10 minutes.
+  # Don't cut off a conversation: wait for a quiet moment.
   if [ "$asked" = no ] && ! bash "$base/quiet.sh"; then
     echo "In use, trying again later."
     return 0
