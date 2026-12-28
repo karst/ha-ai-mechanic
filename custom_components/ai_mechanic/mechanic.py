@@ -59,6 +59,7 @@ from .installer import Checked
 from .memory import add_event, make_note, recall
 from .requests import add_request
 from .scanner import IGNORABLE, Problem, async_scan, find_urgent, is_own_update, problem_ignored
+from .switching import async_finish
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -143,6 +144,7 @@ class Mechanic:
         self._out_of_sync_told = False
         self.installing = False  # a custom integration
         self._fresh_since: float | None = None
+        self.switching = False  # a test of a device
         self.checked: Checked | None = None
 
     def option(self, key: str, default: Any) -> Any:
@@ -167,6 +169,7 @@ class Mechanic:
             "events": [],
             "told_devices": {},
             "chat_tools": None,
+            "switch_back": None,
             **(stored or {}),
         }
         # Someone who has just installed this doesn't need the history.
@@ -198,6 +201,12 @@ class Mechanic:
                     self.hass, self._update_self, timedelta(minutes=30)
                 )
             )
+        if entity_id := self._data["switch_back"]:
+            self.entry.async_create_background_task(
+                self.hass,
+                async_finish(self.hass, self, entity_id),
+                "ai_mechanic finish test",
+            )
         if self._data["restarting"] and not self.hass.is_running:
             self.entry.async_on_unload(
                 self.hass.bus.async_listen_once(
@@ -218,6 +227,11 @@ class Mechanic:
     def stored(self) -> dict[str, Any]:
         """Return what is remembered. Call async_save after a change."""
         return self._data
+
+    async def async_switch_back(self, entity_id: str | None) -> None:
+        """Store what still has to be switched on, or that nothing has to."""
+        self._data["switch_back"] = entity_id
+        await self._save()
 
     async def async_save(self) -> None:
         """Save what is remembered."""
@@ -762,6 +776,7 @@ class Mechanic:
             not self.hass.is_running
             or self._data["updating"]
             or self.installing
+            or self.switching
             or entity is None
             or entity.state == "unavailable"
         ):
@@ -818,6 +833,8 @@ class Mechanic:
 
     async def async_restart(self) -> str:
         """Restart Home Assistant if its configuration is valid."""
+        if self.switching:
+            raise fixes.FixError("A test is still running. Try again in a moment.")
         if self._data["updating"] or self.installing:
             raise fixes.FixError("An update is still running. Try again when it's done.")
         if errors := await async_check_ha_config_file(self.hass):

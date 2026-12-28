@@ -25,6 +25,7 @@ from . import (
     fixes,
     installer,
     notifications,
+    switching,
     yaml_files,
 )
 from .bluetooth_host import async_diagnose
@@ -186,6 +187,25 @@ TOOLS = [
             "entity_id": {"type": "string"},
         },
         optional={"option": {"type": "string", "description": "For a select or switch"}},
+    ),
+    _tool(
+        "switch_device",
+        "Switch a switch, light or input_boolean off, on, or off and on again, for example "
+        "to test an automation. Says which automations ran.",
+        {
+            "summary": {
+                "type": "string",
+                "description": "What goes off or on, for how long, and what loses power",
+            },
+            "entity_id": {"type": "string"},
+            "action": {"type": "string", "enum": ["off", "on", "off_on"]},
+        },
+        optional={
+            "seconds": {
+                "type": "integer",
+                "description": "For off_on: how long it stays off, 5 by default, at most 600",
+            }
+        },
     ),
     _tool(
         "restart_home_assistant",
@@ -561,6 +581,15 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
         )
     if name == "use_control":
         return await fixes.use_control(hass, str(args["entity_id"]), args.get("option"))
+    if name == "switch_device":
+        result = await switching.async_switch(
+            hass,
+            mechanic,
+            str(args["entity_id"]),
+            str(args["action"]),
+            5 if args.get("seconds") is None else int(args["seconds"]),
+        )
+        return result if isinstance(result, str) else _json(result)
     if name == "restart_home_assistant":
         return await mechanic.async_restart()
     if name == "create_automation":

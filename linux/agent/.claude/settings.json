@@ -52,6 +52,7 @@
       "mcp__mechanic__undo",
       "mcp__mechanic__ignore",
       "mcp__mechanic__use_control",
+      "mcp__mechanic__switch_device",
       "mcp__mechanic__restart_home_assistant",
       "mcp__mechanic__publish_card",
       "mcp__mechanic__create_dashboard",

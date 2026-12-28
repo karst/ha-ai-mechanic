@@ -3,6 +3,10 @@
 from .const import VERSION
 
 CHANGES: dict[str, list[str]] = {
+    "0.26.0": [
+        "I can switch a plug, light or helper off and on to test an automation, after "
+        "your tap on Allow. It always comes back on.",
+    ],
     "0.25.0": [
         "Say \"update yourself\" and both my halves update right away, without waiting.",
     ],

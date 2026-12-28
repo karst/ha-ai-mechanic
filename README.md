@@ -73,6 +73,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - **show me the rest**: see more than the top five
 - **ignore Google Maps batteries**: stop hearing about something
 - **what do you ignore?**: see that list, and turn something back on
+- **test the ice maker automation**: Claude switches the plug off and on again, after your tap on Allow, and checks what happened
 - **calibrate the living room valve**: use a maintenance control the device offers in Home Assistant
 - **tell me when the washing machine is done**: Claude makes an automation once, and Home Assistant messages you from then on without AI
 - **what do you watch for me?**: see those automations, and remove one
@@ -107,6 +108,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - YAML edits keep your comments and folders. Home Assistant checks every change, and a file that causes a mistake is put back. Copies of the last 30 versions are in `ai_mechanic_backups`. Claude never sees `secrets.yaml`, and passwords written in other files are hidden. The sections `homeassistant`, `http`, `frontend`, `shell_command` and similar are off limits.
 - Claude's note, its last changes and the last messages are kept in Home Assistant, so it knows what you were doing after a restart. Passwords it recognizes are left out.
 - Custom integrations are made by others and get full access to Home Assistant. Those in the Marketplace's own list are installed after a backup and your tap. For any other on GitHub, Home Assistant downloads the code, refuses known signs of harm, and makes Claude read what stands out before you get to choose. The installed files must be exactly the ones that were checked, or they are removed again. This lowers the risk, but can't prove that code is safe. Extra Python packages and later updates aren't checked.
+- Claude can only switch plugs, lights and helpers after your tap, for a test you asked for. Doors, gates, locks, alarms and sirens are refused, and so is switching off what looks like your router or server. That goes by name, so read what the request says. After an off-and-on test the device is switched on again, also if Home Assistant restarts in between.
 - An automation change is checked first, and the old version is kept for **undo**. An update only starts after a backup.
 - Only allow yourself in Telegram: anyone on the allowlist can approve fixes.
 - When you chat, the details Claude looks up, such as problems and the names and states of the entities for a card, are sent to Anthropic, like any other Claude conversation.
