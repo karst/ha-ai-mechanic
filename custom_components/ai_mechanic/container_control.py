@@ -148,6 +148,7 @@ SETTINGS = {
 SHOWN_AS_IS = {"not set", "(from a variable)", "(something else)", "pinned by digest"}
 READ_WITHIN = 45
 WAIT_FOR_WORK = 25
+READY_WITHIN = 60
 
 
 class ComposeJobs:
@@ -209,6 +210,13 @@ class ComposeJobs:
                 "The Linux side isn't ready for this. If I have just started, try "
                 "again in a minute. Otherwise update the Linux side first."
             )
+
+    async def async_wait_ready(self) -> None:
+        """Wait until the Linux side has asked for work, just after a start."""
+        for _ in range(READY_WITHIN):
+            if self._worker_seen is not None:
+                return
+            await asyncio.sleep(1)
 
     async def _containers(self, project: str) -> list[dict[str, Any]]:
         overview = await async_overview(self._mechanic.hass)

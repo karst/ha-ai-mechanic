@@ -1044,9 +1044,18 @@ async def test_linux_status_and_update_on_request(hass, mechanic, aioclient_mock
         r = await client.post("/api/ai_mechanic/heartbeat", json=body, headers={"Authorization": f"Bearer {KEY}"})
         return (await r.json())["update_now"]
 
+    async def ask():
+        text, failed = await tool(client, "update_linux")
+        for _ in range(20):
+            await asyncio.sleep(0)
+        return text, failed
+
+    async def message():
+        await hass.async_block_till_done(wait_background_tasks=True)
+        return sent(aioclient_mock)[-1]
+
     # Just started: unknown isn't old
     assert "not known yet" in await side()
-    assert "Try again in 5 minutes" in (await tool(client, "update_linux"))[0]
     assert await beat() is False
     assert await side() == "older than 0.9.0"
     await beat(version="0.9.0")
@@ -1055,20 +1064,77 @@ async def test_linux_status_and_update_on_request(hass, mechanic, aioclient_mock
     await hass.config_entries.async_reload(mechanic.entry.entry_id)
     mechanic = hass.data[DOMAIN]
     assert "last known version 0.9.0" in await side()
-    # Silent for a long time
-    mechanic._started -= 5000
-    text, failed = await tool(client, "update_linux")
-    assert failed and "/exit" in text and "/exit" in await side()
-    # Asked for: passed on once, and confirmed when it's done
-    assert await beat(version="0.9.0") is False
-    assert not (await tool(client, "update_linux"))[1]
-    assert await beat(version="0.9.0") is True
-    assert await beat(version="0.9.0") is False
-    assert not sent(aioclient_mock)
-    assert await beat(version=VERSION) is False
-    await beat(version=VERSION)
-    assert sent(aioclient_mock) == [f"✅ My Linux side is on {VERSION} too."]
-    assert "already" in (await tool(client, "update_linux"))[0]
+    with patch("custom_components.ai_mechanic.container_control.READY_WITHIN", 0), patch.object(
+        type(mechanic), "_install_newest", return_value="newest"
+    ), patch("custom_components.ai_mechanic.mechanic.CATCH_UP_AFTER", 0):
+        # Silent for a long time
+        mechanic._started -= 5000
+        assert "/exit" in await side()
+        assert not (await ask())[1]
+        assert "can't reach my Linux side" in await message()
+        assert await beat(version="0.9.0") is False
+        # An older Linux side hears it with its next report
+        await ask()
+        assert await beat(version="0.9.0") is True
+        assert await beat(version="0.9.0") is False
+        assert await beat(version=VERSION) is False
+        assert await message() == f"✅ My Linux side is on {VERSION} too."
+        count = len(sent(aioclient_mock))
+        await ask()
+        assert await message() == f"✅ Both my halves have the newest version, {VERSION}."
+        assert len(sent(aioclient_mock)) == count + 1
+
+        # A newer one hears it at once
+        can = {"abilities": ["update_self", "fresh"]}
+        await beat(version="0.24.0")
+        await _worker(client, **can)
+
+        async def work(kind):
+            job = (await _worker(client, wait=True, **can))["job"]
+            assert job["kind"] == kind
+            await _worker(client, result={"id": job["id"], "ok": True}, **can)
+
+        await ask()
+        await work("update_self")
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert await beat(version="0.24.0") is False  # not a second time
+        assert await beat(version=VERSION) is False
+        assert "is on" in await message()
+        # Only the chat is behind
+        await rpc(client, "tools/list")
+        mechanic.stored["chat_tools"] = ["scan"]
+        await ask()
+        await work("fresh")
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert mechanic._fresh_since is not None
+        mechanic.stored["updating"] = {"entity_id": "x"}
+        assert (await ask())[1]
+        mechanic.stored["updating"] = None
+    with patch.object(type(mechanic), "_install_newest", return_value="offline"):
+        await ask()
+        assert any("GitHub can't be reached" in m for m in [await message(), *sent(aioclient_mock)])
+
+
+async def test_update_everything_continues_in_the_new_code(hass, mechanic, aioclient_mock, _keep_modules):
+    async_mock_service(hass, "update", "install")
+    aioclient_mock.get(URL, text=COMMIT)
+    hass.states.async_set(
+        "update.mech", "on",
+        {"release_url": "https://github.com/karst/ha-ai-mechanic", "installed_version": "bbbbbbb"},
+    )
+    mechanic.stored["claude_version"] = "0.1.0"
+    await mechanic.async_save()
+    assert "Started" in await mechanic.async_update_everything()
+    for _ in range(400):
+        await asyncio.sleep(0.01)
+        new = hass.data.get(DOMAIN)
+        if new is not None and new is not mechanic and new._linux_update == "asked":
+            break
+    assert type(new) is not type(mechanic) and new._linux_update == "asked"
+    assert sent(aioclient_mock) == ["⬆️ I updated myself. No restart needed."]
+    for task in list(hass._background_tasks):
+        if task.get_name() == "ai_mechanic update everything":
+            task.cancel()
 
 
 @pytest.fixture

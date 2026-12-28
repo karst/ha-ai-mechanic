@@ -9,6 +9,8 @@ main() {
   if [ -e "$base/update-now" ]; then
     asked=yes
     rm -f "$base/update-now"
+    # Tell Home Assistant right after this, so the user hears that it's done.
+    trap 'sleep 5; systemctl --user start --no-block ai-mechanic-heartbeat.service' EXIT
   fi
   [ "$asked" = yes ] || [ "${AI_MECHANIC_AUTO_UPDATE:-yes}" != "no" ] || return 0
 

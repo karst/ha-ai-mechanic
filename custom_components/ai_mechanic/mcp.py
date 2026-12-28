@@ -428,7 +428,7 @@ TOOLS = [
     ),
     _tool(
         "update_linux",
-        "Update Claude's own side on the Linux machine to the newest tested version.",
+        "Update AI Mechanic now, both the half in Home Assistant and the Linux side.",
         {},
     ),
     _tool(
@@ -679,7 +679,7 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
     if name == "ability_requests":
         return _json(mechanic.requests) if mechanic.requests else "There are none."
     if name == "update_linux":
-        return await mechanic.async_update_linux()
+        return await mechanic.async_update_everything()
     if name == "save_note":
         return await mechanic.async_note(str(args["note"]))
     if name == "recall":

@@ -91,6 +91,7 @@ def format_list(problems: list[Problem], heading: str) -> str:
 
 
 REPORT_EXPECTED_WITHIN = 720  # it reports every 5 minutes
+CATCH_UP_AFTER = 90
 FRESH_WITHIN = 480  # it waits for the answer, at most 5 minutes
 NOT_IN_BACKGROUND = (
     "Claude is probably running in a window that was opened by hand. Someone has to "
@@ -476,23 +477,69 @@ class Mechanic:
             f"{NOT_IN_BACKGROUND}"
         )
 
-    async def async_update_linux(self) -> str:
-        """Ask Claude's side to update with its next report."""
-        if not self._reports():
-            if time.monotonic() - self._started < REPORT_EXPECTED_WITHIN:
-                raise fixes.FixError(
-                    "The Linux side hasn't reported yet since I started. "
-                    "Try again in 5 minutes."
-                )
-            raise fixes.FixError(f"I can't reach the Linux side. {NOT_IN_BACKGROUND}")
-        if self.claude_version == VERSION:
-            return f"The Linux side already has the newest version, {VERSION}."
-        self._linux_update = "asked"
-        return (
-            "Asked. The Linux side starts updating within 5 minutes. Claude restarts "
-            "for it, so it can miss messages for about a minute. Home Assistant "
-            "sends a message when it's done."
+    async def async_update_everything(self) -> str:
+        """Update both halves now. The result comes as a message."""
+        if self._updating_self or self.installing or self._data["updating"]:
+            raise fixes.FixError("Something is being installed already. Try again later.")
+        # Not tied to this entry, because the update reloads it.
+        self.hass.async_create_background_task(
+            self._update_everything(), "ai_mechanic update everything"
         )
+        return (
+            "Started. It looks for a newer version, and updates Home Assistant's half "
+            "first and then the Linux side. Home Assistant sends the result. The chat "
+            "may restart, so save an open task with save_note, answer in one line and stop."
+        )
+
+    async def _update_everything(self) -> None:
+        result = await self._update_self(dt_util.utcnow())
+        # After an update, the running Mechanic is another one, with newer code.
+        mechanic = self.hass.data.get(DOMAIN, self)
+        if result == "offline":
+            await mechanic.async_tell("⚠️ GitHub can't be reached right now. Try again later.")
+        elif result == "unavailable":
+            await mechanic.async_tell(
+                "⚠️ Home Assistant's half can't be updated now, because the Marketplace isn't ready."
+            )
+        if finish := getattr(mechanic, "async_update_rest", None):
+            await finish(result == "newest")
+
+    async def async_update_rest(self, nothing_new: bool) -> None:
+        """Bring the Linux side and the chat up to date with this half."""
+        if self.claude_version == VERSION:
+            if self.unknown_tools_now():
+                await self._catch_up(0)
+            elif nothing_new:
+                await self.async_tell(f"✅ Both my halves have the newest version, {VERSION}.")
+            return
+        self._linux_update = "asked"  # with the next report, if it can't be done at once
+        try:
+            await self.jobs.async_wait_ready()
+            await self.jobs.async_ask("update_self")
+        except fixes.FixError:
+            if not self._reports() and time.monotonic() - self._started > REPORT_EXPECTED_WITHIN:
+                self._linux_update = None
+                await self.async_tell(f"⚠️ I can't reach my Linux side. {NOT_IN_BACKGROUND}")
+            return
+        if self._linux_update == "asked":
+            self._linux_update = "sent"
+
+    def unknown_tools_now(self) -> list[str]:
+        """Return the tools of this version that the running chat doesn't know."""
+        from .mcp import TOOL_NAMES  # noqa: PLC0415 - mcp needs this file too
+
+        return self.unknown_tools(TOOL_NAMES)
+
+    async def _catch_up(self, after: float) -> None:
+        """Start a fresh chat if the running one is older than this version."""
+        await asyncio.sleep(after)
+        if self._fresh_since is not None or not self.unknown_tools_now():
+            return
+        try:
+            await self.jobs.async_wait_ready()
+            await self.async_fresh_chat()
+        except fixes.FixError as err:
+            _LOGGER.debug("No fresh chat: %s", err)
 
     async def async_heartbeat(self, body: dict[str, Any]) -> bool:
         """Claude's machine says it's alive, and which version it has.
@@ -512,6 +559,10 @@ class Mechanic:
             if self._linux_update:
                 self._linux_update = None
                 await self.async_tell(f"✅ My Linux side is on {VERSION} too.")
+                # Its update restarts the chat. This is for when it was up to date.
+                self.entry.async_create_background_task(
+                    self.hass, self._catch_up(CATCH_UP_AFTER), "ai_mechanic catch up"
+                )
             return False
         if self._linux_update == "asked":
             self._linux_update = "sent"
@@ -693,17 +744,17 @@ class Mechanic:
         await self._save()
         await self.async_tell(message)
 
-    async def _update_self(self, _now: datetime) -> None:
+    async def _update_self(self, _now: datetime) -> str:
         """Install the newest tested version, one attempt at a time."""
         if self._updating_self:
-            return
+            return "busy"
         self._updating_self = True
         try:
-            await self._install_newest()
+            return await self._install_newest()
         finally:
             self._updating_self = False
 
-    async def _install_newest(self) -> None:
+    async def _install_newest(self) -> str:
         entity = next(
             (s for s in self.hass.states.async_all("update") if is_own_update(s)), None
         )
@@ -714,7 +765,7 @@ class Mechanic:
             or entity is None
             or entity.state == "unavailable"
         ):
-            return
+            return "unavailable"
         try:
             async with asyncio.timeout(20):
                 response = await async_get_clientsession(self.hass).get(
@@ -723,15 +774,15 @@ class Mechanic:
                 )
                 commit = (await response.text()).strip()
         except (ClientError, TimeoutError):
-            return
+            return "offline"
         if response.status != 200 or not re.fullmatch(r"[0-9a-f]{40}", commit):
-            return
+            return "offline"
         version = commit[:7]
         if version in (
             str(entity.attributes.get("installed_version"))[:7],
             self._installed,
         ):
-            return
+            return "newest"
         try:
             await self.hass.services.async_call(
                 "update",
@@ -747,7 +798,7 @@ class Mechanic:
                     "⚠️ AI Mechanic couldn't update itself. I'll keep trying. "
                     "You can also update it in the Marketplace."
                 )
-            return
+            return "failed"
         first = self._installed is None
         self._installed = version
         async with self._lock:  # let a running scan finish
@@ -756,13 +807,14 @@ class Mechanic:
         mechanic = self.hass.data.get(DOMAIN, self)
         if switched:
             await mechanic.async_tell("⬆️ I updated myself. No restart needed.")
-            return
+            return "installed"
         mechanic._installed = version  # noqa: SLF001
         if first:
             await mechanic.async_tell(
                 "⬆️ A new version of AI Mechanic is installed. Home Assistant needs "
                 'a restart to use it. Say "restart" when it suits you.'
             )
+        return "restart"
 
     async def async_restart(self) -> str:
         """Restart Home Assistant if its configuration is valid."""

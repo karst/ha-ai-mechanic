@@ -187,7 +187,20 @@ async function undo({ project, service, change: id }) {
   return apply(place, service, saved.file, now, saved.before);
 }
 
+// Lets the normal updater run now. It only installs the tested version from GitHub.
+async function updateSelf() {
+  writeFileSync(join(process.env.HOME, "ai-mechanic", "update-now"), "");
+  const args = ["--user", "start", "--no-block", "ai-mechanic-update.service"];
+  const ok = await new Promise((resolve) => {
+    const child = spawn("systemctl", args, { stdio: "ignore" });
+    child.on("error", () => resolve(false));
+    child.on("close", (code) => resolve(code === 0));
+  });
+  return ok ? { ok } : { ok, reason: "other" };
+}
+
 const KINDS = { update: (job) => update(job.project), settings: (job) => settings(job.project), change, undo,
+  update_self: updateSelf,
   fresh: () => ({ ok: true }), // the work follows after the answer, see below
   bluetooth: async () => ({ ok: true, ...(await readBluetooth()) }) };
 

@@ -3,6 +3,9 @@
 from .const import VERSION
 
 CHANGES: dict[str, list[str]] = {
+    "0.25.0": [
+        "Say \"update yourself\" and both my halves update right away, without waiting.",
+    ],
     "0.24.0": [
         "Say \"start fresh\" and I begin a new chat right away, with my newest tools.",
         "After an update I get my new tools sooner: after 2 quiet minutes, not 10.",
