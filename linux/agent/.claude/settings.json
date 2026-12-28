@@ -13,6 +13,7 @@
       "mcp__mechanic__reload_integration",
       "mcp__mechanic__find_entities",
       "mcp__mechanic__entity_history",
+      "mcp__mechanic__find_devices",
       "mcp__mechanic__experiments",
       "mcp__mechanic__try_card",
       "mcp__mechanic__list_dashboards",

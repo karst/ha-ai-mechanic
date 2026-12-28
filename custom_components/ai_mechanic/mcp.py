@@ -20,6 +20,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from . import container_control, containers, dashboards, fixes, notifications, yaml_files
 from .changelog import CHANGES
+from .discovery import async_find_devices
 from .entity_history import async_history
 from .const import CONF_KEY, MAX_LINES, VERSION
 from .mechanic import Mechanic
@@ -259,6 +260,13 @@ TOOLS = [
         {"entity_id": {"type": "string", "description": "From find_entities"}},
         True,
         {"hours": {"type": "integer", "description": "24 if left out, at most 240"}},
+    ),
+    _tool(
+        "find_devices",
+        "Devices that Home Assistant has noticed on the network or Bluetooth but that "
+        "aren't set up, with an integration that may fit. Only looks.",
+        {},
+        True,
     ),
     _tool("experiments", "List the cards in the Experiments dashboard.", {}, True),
     _tool(
@@ -525,6 +533,8 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
                 hass, str(args["entity_id"]), _optional_int(args, "hours")
             )
         )
+    if name == "find_devices":
+        return _json(await async_find_devices(hass))
     if name == "experiments":
         return _json(await mechanic.experiments.async_list())
     if name == "try_card":
