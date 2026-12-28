@@ -3,6 +3,10 @@
 from .const import VERSION
 
 CHANGES: dict[str, list[str]] = {
+    "0.20.0": [
+        "Your daily update says when Home Assistant finds a new device that it can "
+        "add. I mention each one once, and remember which ones I listed before.",
+    ],
     "0.19.0": [
         "I can list devices that Home Assistant has noticed but that you haven't "
         "added yet, with an integration that may fit.",

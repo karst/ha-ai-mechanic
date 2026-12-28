@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from fnmatch import fnmatch
+import hashlib
 import ipaddress
 import logging
 import re
@@ -16,17 +17,21 @@ import sys
 from typing import Any
 from urllib.parse import urlsplit
 
+from homeassistant.config_entries import DEFAULT_DISCOVERY_UNIQUE_ID
 from homeassistant.core import HassJob, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.loader import (
     async_get_bluetooth,
     async_get_dhcp,
+    async_get_integrations,
     async_get_ssdp,
     async_get_zeroconf,
 )
 
 _LOGGER = logging.getLogger(__name__)
 SHOWN = 40
+REMEMBERED = 1000
+NAMED = 3
 DISCOVERY = {
     "bluetooth", "dhcp", "discovery", "hardware", "hassio", "homekit",
     "integration_discovery", "mqtt", "ssdp", "usb", "zeroconf",
@@ -56,6 +61,73 @@ def _clean(value: Any) -> str:
 def _mac(value: Any) -> str:
     plain = re.sub(r"[^0-9a-f]", "", str(value).lower())
     return plain if len(plain) == 12 else ""
+
+
+# What was listed before
+
+
+def _key(*parts: Any) -> str:
+    """Recognize a device later, without keeping its address."""
+    return hashlib.sha256("|".join(map(str, parts)).lower().encode()).hexdigest()[:16]
+
+
+def _remember(told: dict[str, Any], kind: str, devices: list[tuple[set[str], Any]]) -> list[bool]:
+    """Remember these devices, and return which ones weren't listed before.
+
+    The first time, nothing counts as new.
+    """
+    before = told.get(kind)
+    new = [before is not None and not keys & set(before) for keys, _device in devices]
+    now = [key for keys, _device in devices for key in sorted(keys)]
+    told[kind] = list(dict.fromkeys([*reversed(now), *reversed(before or [])]))[:REMEMBERED][::-1]
+    return new
+
+
+def _waiting(hass: HomeAssistant) -> list[tuple[set[str], dict[str, str]]]:
+    """Return what Home Assistant offers to add under Devices & services."""
+    found = []
+    for flow in hass.config_entries.flow.async_progress():
+        context, domain = flow["context"], flow["handler"]
+        if context.get("source") not in DISCOVERY:
+            continue
+        name = _clean((context.get("title_placeholders") or {}).get("name"))
+        unique = context.get("unique_id")
+        if not unique or unique == DEFAULT_DISCOVERY_UNIQUE_ID:
+            unique = name
+        found.append(
+            (
+                {_key(domain, unique)},
+                {"name": name or domain, "integration": domain, "found_by": context["source"]},
+            )
+        )
+    return found
+
+
+async def async_new_devices(hass: HomeAssistant, told: dict[str, Any]) -> str | None:
+    """Return a line for the daily report if there is a device to add."""
+    first = told.get("waiting") is None
+    waiting = _waiting(hass)
+    new = _remember(told, "waiting", waiting)
+    if first:
+        if not waiting:
+            return None
+        what = "1 device" if len(waiting) == 1 else f"{len(waiting)} devices"
+        return f"📡 {what} can be added to Home Assistant. Ask me which."
+    devices = [device for (_keys, device), is_new in zip(waiting, new, strict=True) if is_new]
+    if not devices:
+        return None
+    known = await async_get_integrations(hass, {d["integration"] for d in devices})
+    names = []
+    for device in devices[:NAMED]:
+        title = getattr(known.get(device["integration"]), "name", device["integration"])
+        same = device["name"].lower() in (title.lower(), device["integration"])
+        names.append(title if same else f"{device['name']} ({title})")
+    if (more := len(devices) - NAMED) > 0:
+        names.append(f"{more} more")
+    return (
+        f"📡 New device{'s' if len(devices) > 1 else ''} found: {', '.join(names)}. "
+        "You can add this under Settings > Devices & services."
+    ).replace("add this", "add them" if len(devices) > 1 else "add it")
 
 
 # What is set up already
@@ -245,6 +317,8 @@ async def _bluetooth(hass: HomeAssistant, known: _Known) -> tuple[list[dict[str,
             continue
         found.append(
             {
+                # The address of some devices changes all the time.
+                "keys": {_key("bluetooth", name or info.address)},
                 "name": name or "(no name)",
                 "manufacturer": _clean(getattr(info, "manufacturer", "")),
                 "signal": info.rssi,
@@ -292,22 +366,13 @@ def _suggest(catalog: list[dict[str, Any]], *texts: str) -> list[dict[str, Any]]
     return [{k: c[k] for k in ("name", "repository", "installed")} for c in fits[:3]]
 
 
-async def async_find_devices(hass: HomeAssistant) -> dict[str, Any]:
-    """Return what could be added."""
+async def async_find_devices(hass: HomeAssistant, told: dict[str, Any]) -> dict[str, Any]:
+    """Return what could be added, and remember what was listed."""
     known, found = _Known(hass), _Found()
     catalog = _marketplace(hass)
     set_up = {e.domain for e in hass.config_entries.async_entries(include_ignore=False)}
 
-    waiting = [
-        {
-            "name": _clean((f["context"].get("title_placeholders") or {}).get("name"))
-            or f["handler"],
-            "integration": f["handler"],
-            "found_by": f["context"]["source"],
-        }
-        for f in hass.config_entries.flow.async_progress()
-        if f["context"].get("source") in DISCOVERY
-    ]
+    waiting = _waiting(hass)[:SHOWN]
 
     not_checked = []
     for name, key, collect in (
@@ -350,8 +415,13 @@ async def async_find_devices(hass: HomeAssistant) -> dict[str, Any]:
         if known.has(device["mac"], ip, *device["hosts"]):
             continue
         names = device["names"] or ["(no name)"]
+        # Other names, such as "android", can belong to several devices.
+        keys = {_key("host", h) for h in device["hosts"] if h.rstrip(".").endswith(".local")}
+        if device["mac"]:
+            keys.add(_key("mac", device["mac"]))
         network.append(
             {
+                "keys": keys or {_key("name", names[0] if device["names"] else ip)},
                 "name": names[0],
                 "other_names": names[1:4],
                 "manufacturer": " / ".join(device["makers"][:2]),
@@ -364,24 +434,35 @@ async def async_find_devices(hass: HomeAssistant) -> dict[str, Any]:
     order = {"integrations": 0, "maybe_in_marketplace": 1}
     network.sort(key=lambda d: (min((n for k, n in order.items() if k in d), default=2), d["name"]))
 
+    near = [
+        {
+            "keys": d["keys"], "name": d["name"], "manufacturer": d["manufacturer"],
+            "signal": d["signal"], **describe(d["domains"], d["name"], d["manufacturer"]),
+        }
+        for d in bluetooth[:SHOWN]
+    ]
+    network_total, network = len(network), network[:SHOWN]
+    for kind, group in (
+        ("waiting", waiting),
+        ("network", [(d.pop("keys"), d) for d in network]),
+        ("bluetooth", [(d.pop("keys"), d) for d in near]),
+    ):
+        for (_keys, device), new in zip(group, _remember(told, kind, group), strict=True):
+            if new:
+                device["new"] = True
+
     return {
-        "waiting_in_home_assistant": waiting[:SHOWN],
-        "on_the_network": network[:SHOWN],
-        "network_total": len(network),
-        "bluetooth": [
-            {
-                "name": d["name"], "manufacturer": d["manufacturer"], "signal": d["signal"],
-                **describe(d["domains"], d["name"], d["manufacturer"]),
-            }
-            for d in bluetooth[:SHOWN]
-        ],
+        "waiting_in_home_assistant": [device for _keys, device in waiting],
+        "on_the_network": network,
+        "network_total": network_total,
+        "bluetooth": near,
         "bluetooth_total": len(bluetooth),
         "bluetooth_without_name": nameless,
         "could_not_check": not_checked,
         "only_visible_while_pairing": [
             {"kind": kind, "set_up": domain in set_up} for domain, kind in PAIRING.items()
         ],
-        "note": "Names come from the devices. Marketplace matches are only based on "
+        "note": "'new' means that it wasn't listed or reported before. Names come from the devices. Marketplace matches are only based on "
         "words in the name, so check them. Some devices may belong to neighbors, or "
         "be in Home Assistant already through a hub or cloud service.",
     }

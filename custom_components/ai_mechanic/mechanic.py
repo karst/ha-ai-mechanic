@@ -53,6 +53,7 @@ from .const import (
     VERSION,
 )
 from .container_control import ComposeJobs
+from .discovery import async_new_devices
 from .hot_reload import async_hot_reload
 from .memory import add_event, make_note, recall
 from .requests import add_request
@@ -158,6 +159,7 @@ class Mechanic:
             "job": None,
             "note": None,
             "events": [],
+            "told_devices": {},
             **(stored or {}),
         }
         # Someone who has just installed this doesn't need the history.
@@ -313,13 +315,16 @@ class Mechanic:
             text = None
             news = changes_since(self._data["told_version"])
             self._data["told_version"] = VERSION
-            if new or fixed or done or news:
+            devices = await async_new_devices(self.hass, self._data["told_devices"])
+            if new or fixed or done or devices or news:
                 parts = []
                 if new:
                     self._number(new)
                     parts.append(format_list(new, f"{_things(len(new))} today"))
                 parts += [f"✅ {line}" for line in done]
                 parts += [f"✅ Solved: {title}" for title in fixed]
+                if devices:
+                    parts.append(devices)
                 if news:
                     parts.append("🆕 New in AI Mechanic:")
                     parts += [f"• {line}" for line in news[:MAX_LINES]]

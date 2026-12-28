@@ -1441,3 +1441,28 @@ async def test_own_and_ignored_notifications_stay_out_of_the_report(hass, mechan
     assert [p.title for p in await mechanic.async_scan_now()] == ['There is a notification: "Something new".']
     await mechanic.async_ignore("notifications", "Something")
     assert mechanic.problems == []
+
+
+async def test_new_device_in_daily_report_is_remembered(hass, mechanic):
+    flows = []
+
+    def _flows(*_args, **_kwargs):
+        return flows
+
+    def _found(name):
+        return {
+            "handler": "shelly",
+            "context": {"source": "zeroconf", "unique_id": name, "title_placeholders": {"name": name}},
+        }
+
+    with patch.object(hass.config_entries.flow, "async_progress", _flows):
+        assert await mechanic.async_report() is None
+        flows.append(_found("Plug"))
+        assert (await mechanic.async_report()).startswith("📡 New device found: Plug (Shelly).")
+        assert await hass.config_entries.async_reload(mechanic.entry.entry_id)
+        await hass.async_block_till_done()
+        again = hass.data[DOMAIN]
+        assert again is not mechanic
+        assert await again.async_report() is None
+        flows.append(_found("Lamp"))
+        assert "Lamp (Shelly)" in await again.async_report()

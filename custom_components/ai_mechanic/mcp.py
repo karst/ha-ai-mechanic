@@ -264,7 +264,8 @@ TOOLS = [
     _tool(
         "find_devices",
         "Devices that Home Assistant has noticed on the network or Bluetooth but that "
-        "aren't set up, with an integration that may fit. Only looks.",
+        "aren't set up, with an integration that may fit. Marks what wasn't listed "
+        "before as new. Only looks.",
         {},
         True,
     ),
@@ -534,7 +535,9 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
             )
         )
     if name == "find_devices":
-        return _json(await async_find_devices(hass))
+        found = await async_find_devices(hass, mechanic.stored["told_devices"])
+        await mechanic.async_save()
+        return _json(found)
     if name == "experiments":
         return _json(await mechanic.experiments.async_list())
     if name == "try_card":
