@@ -6,7 +6,7 @@ jobs:
   hassfest:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: home-assistant/actions/hassfest@master
   marketplace:
     runs-on: ubuntu-latest
@@ -14,11 +14,12 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
+          ignore: topics # only needed for the public catalog
   tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
       - uses: oven-sh/setup-bun@v2
@@ -39,7 +40,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - run: git push origin HEAD:refs/heads/stable
+      - run: |
+          git fetch origin stable
+          if git diff --quiet FETCH_HEAD HEAD -- custom_components linux hacs.json; then
+            echo "Nothing changed that homes use."
+          else
+            git push origin HEAD:refs/heads/stable
+          fi
