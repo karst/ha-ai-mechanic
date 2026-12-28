@@ -26,6 +26,7 @@ from . import (
     installer,
     notifications,
     switching,
+    voice,
     yaml_files,
 )
 from .bluetooth_host import async_diagnose
@@ -212,6 +213,36 @@ TOOLS = [
             "seconds": {
                 "type": "integer",
                 "description": "For off_on: how long it stays off, 5 by default, at most 600",
+            }
+        },
+    ),
+    _tool(
+        "voice_devices",
+        "List what Alexa and Google can see through Home Assistant Cloud, with the names "
+        "they listen to.",
+        {},
+        True,
+        {"search": {"type": "string", "description": "Part of a name"}},
+    ),
+    _tool(
+        "share_with_voice",
+        "Share entities with Alexa or Google, or stop sharing them, and let the assistants "
+        "look again. No locks, alarms, doors or gates.",
+        {
+            "summary": {"type": "string", "description": "What changes, in one plain sentence"},
+            "entity_ids": {"type": "array", "items": {"type": "string"}},
+            "assistants": {
+                "type": "array",
+                "items": {"type": "string", "enum": [*voice.ASSISTANTS]},
+            },
+            "share": {"type": "boolean", "description": "False to remove them"},
+        },
+        optional={
+            "names": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "What the user wants to say, for one entity. The first is "
+                "the main name, and the only one Alexa uses. Other names are kept",
             }
         },
     ),
@@ -598,6 +629,18 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
             5 if args.get("seconds") is None else int(args["seconds"]),
         )
         return result if isinstance(result, str) else _json(result)
+    if name == "voice_devices":
+        return _json(voice.list_shared(hass, args.get("search")))
+    if name == "share_with_voice":
+        result, undo = await voice.async_share(
+            hass,
+            [str(e) for e in args["entity_ids"]],
+            [str(a) for a in args["assistants"]],
+            args["share"] is True,
+            [str(n) for n in args.get("names") or []],
+        )
+        await mechanic.async_changed(undo)
+        return _json(result)
     if name == "restart_home_assistant":
         return await mechanic.async_restart()
     if name == "create_automation":

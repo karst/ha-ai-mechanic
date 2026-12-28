@@ -32,7 +32,7 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import dashboards, fixes, yaml_files
+from . import dashboards, fixes, voice, yaml_files
 from .changelog import changes_since
 from .const import (
     CLAUDE_SILENT_AFTER,
@@ -752,6 +752,10 @@ class Mechanic:
             await dashboards.async_unpublish(self.hass, saved)
             await self.async_changed(None)
             return "That dashboard is back to how it was before the card."
+        if saved.get("kind") == "voice":
+            text = await voice.async_undo(self.hass, saved)
+            await self.async_changed(None)
+            return text
         if saved.get("kind") == "dashboard":
             await dashboards.async_uncreate(self.hass, saved)
             await self.async_changed(None)

@@ -3,6 +3,10 @@
 from .const import VERSION
 
 CHANGES: dict[str, list[str]] = {
+    "0.28.0": [
+        "Say \"add this to Alexa and Google\" and I share a device with them, with the "
+        "name you want to say. I can also list what they see, and remove it.",
+    ],
     "0.27.0": [
         "I can ignore something only while a condition holds, such as lights that are "
         "offline because their wall switch is off.",
