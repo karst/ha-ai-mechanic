@@ -19,7 +19,7 @@ KEEP = 20
 KEEP_AUTOMATION = 3  # a busy automation shouldn't push out the rest
 # Short inputs that say what an action was about.
 TELLING = (
-    "summary", "name", "action", "project", "service", "setting", "old", "new",
+    "summary", "name", "repository", "action", "project", "service", "setting", "old", "new",
     "entity_id", "file", "title", "number", "what", "text", "goal",
 )
 

@@ -18,7 +18,15 @@ import voluptuous as vol
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from . import container_control, containers, dashboards, fixes, notifications, yaml_files
+from . import (
+    container_control,
+    containers,
+    dashboards,
+    fixes,
+    installer,
+    notifications,
+    yaml_files,
+)
 from .bluetooth_host import async_diagnose
 from .changelog import CHANGES
 from .discovery import async_find_devices
@@ -33,6 +41,9 @@ _LOGGER = logging.getLogger(__name__)
 PROTOCOLS = ("2025-06-18", "2025-03-26", "2025-11-25")
 
 NUMBER = {"number": {"type": "integer", "description": "Number from the last list"}}
+REPOSITORY_NAME = {
+    "repository": {"type": "string", "description": "owner/name, as on GitHub"}
+}
 AUTOMATION = {
     "entity_id": {"type": "string", "description": "For example automation.hall_lights"}
 }
@@ -102,6 +113,46 @@ TOOLS = [
         "install_update",
         "Make a backup and install one update.",
         {"entity_id": {"type": "string", "description": "For example update.home_assistant_core_update"}},
+    ),
+    _tool(
+        "find_integration",
+        "Search the custom integrations that the Marketplace knows, by name or device.",
+        {"search": {"type": "string"}},
+        True,
+    ),
+    _tool(
+        "check_integration",
+        "Download an integration from GitHub and look for harmful code. Needed before "
+        "installing one that isn't in the Marketplace's list. Installs nothing.",
+        REPOSITORY_NAME,
+        True,
+    ),
+    _tool(
+        "read_integration_code",
+        "Read a file of the integration that check_integration looked at, 250 lines at a time.",
+        {
+            **REPOSITORY_NAME,
+            "file": {"type": "string", "description": "Exact name from check_integration"},
+        },
+        True,
+        {"start": {"type": "integer", "description": "First line, 1 by default"}},
+    ),
+    _tool(
+        "install_integration",
+        "Make a backup and install one custom integration.",
+        REPOSITORY_NAME,
+        False,
+        {
+            "outside_marketplace": {
+                "type": "boolean",
+                "description": "True if it isn't in the Marketplace's own list",
+            },
+            "code_check": {
+                "type": "string",
+                "description": "Outside the list: in one or two sentences for the user, what "
+                "you found in the code and what you couldn't check",
+            },
+        },
     ),
     _tool(
         "ignore",
@@ -475,6 +526,22 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
         return "Done. The automation loaded without errors. It can be undone."
     if name == "install_update":
         return await mechanic.async_begin_update(args["entity_id"])
+    if name == "find_integration":
+        return _json(installer.find(hass, str(args["search"])))
+    if name == "check_integration":
+        return _json(await installer.async_check(hass, mechanic, str(args["repository"])))
+    if name == "read_integration_code":
+        return installer.read_code(
+            mechanic, str(args["repository"]), str(args["file"]), _optional_int(args, "start") or 1
+        )
+    if name == "install_integration":
+        return await installer.async_begin(
+            hass,
+            mechanic,
+            str(args["repository"]),
+            args.get("outside_marketplace") is True,
+            str(args.get("code_check") or ""),
+        )
     if name == "device_controls":
         return json.dumps(
             fixes.device_controls(hass, str(args["name"])), default=str, ensure_ascii=False

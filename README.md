@@ -86,6 +86,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - **put card 1 on my phone dashboard**: publish it, after your tap on Allow
 - **why hasn't my bed sensor triggered?**: look back up to 10 days, if Home Assistant records that sensor
 - **why doesn't Bluetooth work?**: looks at the adapters, drivers, firmware and system log of your server, without changing anything
+- **install Philips HomeID**: installs a custom integration after a backup and your tap, and gives you the link to set it up
 - **which devices can I still add?**: what Home Assistant has noticed on your network and Bluetooth, with an integration that may fit. The daily update mentions a new one once
 - **any notifications?** or **dismiss the hOn ones**: read, search and clear the notifications in Home Assistant
 - **what do you still need?**: see the requests for abilities Claude was missing. When it can't do something, it writes one that you can paste to whoever maintains this repository
@@ -103,6 +104,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - Protect your Telegram account with two-step verification: whoever can use it can also tap Allow.
 - YAML edits keep your comments and folders. Home Assistant checks every change, and a file that causes a mistake is put back. Copies of the last 30 versions are in `ai_mechanic_backups`. Claude never sees `secrets.yaml`, and passwords written in other files are hidden. The sections `homeassistant`, `http`, `frontend`, `shell_command` and similar are off limits.
 - Claude's note, its last changes and the last messages are kept in Home Assistant, so it knows what you were doing after a restart. Passwords it recognizes are left out.
+- Custom integrations are made by others and get full access to Home Assistant. Those in the Marketplace's own list are installed after a backup and your tap. For any other on GitHub, Home Assistant downloads the code, refuses known signs of harm, and makes Claude read what stands out before you get to choose. The installed files must be exactly the ones that were checked, or they are removed again. This lowers the risk, but can't prove that code is safe. Extra Python packages and later updates aren't checked.
 - An automation change is checked first, and the old version is kept for **undo**. An update only starts after a backup.
 - Only allow yourself in Telegram: anyone on the allowlist can approve fixes.
 - When you chat, the details Claude looks up, such as problems and the names and states of the entities for a card, are sent to Anthropic, like any other Claude conversation.

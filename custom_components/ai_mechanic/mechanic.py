@@ -55,6 +55,7 @@ from .const import (
 from .container_control import ComposeJobs
 from .discovery import async_new_devices
 from .hot_reload import async_hot_reload
+from .installer import Checked
 from .memory import add_event, make_note, recall
 from .requests import add_request
 from .scanner import IGNORABLE, Problem, async_scan, find_urgent, is_own_update, problem_ignored
@@ -138,6 +139,8 @@ class Mechanic:
         self._pulled_for: str | None = None
         self._out_of_sync_since: float | None = None
         self._out_of_sync_told = False
+        self.installing = False  # a custom integration
+        self.checked: Checked | None = None
 
     def option(self, key: str, default: Any) -> Any:
         """Return a setting."""
@@ -622,7 +625,7 @@ class Mechanic:
     async def async_begin_update(self, entity_id: str) -> str:
         """Install an update in the background."""
         fixes.check_update(self.hass, entity_id)
-        if self._data["updating"]:
+        if self._data["updating"] or self.installing:
             raise fixes.FixError("Another update is still running.")
         state = self.hass.states.get(entity_id)
         name = state.attributes.get("title") or state.name
@@ -663,6 +666,7 @@ class Mechanic:
         if (
             not self.hass.is_running
             or self._data["updating"]
+            or self.installing
             or entity is None
             or entity.state == "unavailable"
         ):
@@ -718,7 +722,7 @@ class Mechanic:
 
     async def async_restart(self) -> str:
         """Restart Home Assistant if its configuration is valid."""
-        if self._data["updating"]:
+        if self._data["updating"] or self.installing:
             raise fixes.FixError("An update is still running. Try again when it's done.")
         if errors := await async_check_ha_config_file(self.hass):
             raise fixes.FixError(
