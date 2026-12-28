@@ -22,6 +22,7 @@
       "mcp__mechanic__list_dashboards",
       "mcp__mechanic__read_view",
       "Read(~/.claude/channels/telegram/inbox/**)",
+      "mcp__mechanic__fresh_chat",
       "mcp__mechanic__save_note",
       "mcp__mechanic__recall",
       "mcp__mechanic__read_notifications",

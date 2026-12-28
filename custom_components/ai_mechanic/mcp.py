@@ -432,6 +432,11 @@ TOOLS = [
         {},
     ),
     _tool(
+        "fresh_chat",
+        "Start a new chat after your answer, to get your newest tools. Your note is kept.",
+        {},
+    ),
+    _tool(
         "save_note",
         "Save a short note for yourself, for after a restart: the topic, the last "
         "action and its result, and open questions. Replaces the note before.",
@@ -471,6 +476,7 @@ TOOLS = [
 ]
 
 
+TOOL_NAMES = [t["name"] for t in TOOLS]
 CHANGING = {t["name"] for t in TOOLS if not t["annotations"]["readOnlyHint"]} - {
     "save_note"
 }
@@ -656,7 +662,15 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
         undo = await dashboards.async_create(hass, str(args["title"]), args.get("icon"))
         await mechanic.async_changed(undo)
         return _json({"dashboard": undo["dashboard"], "view": 1, "note": "It can be undone while empty."})
+    if name == "fresh_chat":
+        return await mechanic.async_fresh_chat()
     if name == "request_ability":
+        if unknown := mechanic.unknown_tools(TOOL_NAMES):
+            raise fixes.FixError(
+                f"This chat doesn't have its newest tools yet: {', '.join(unknown)}. If one "
+                "of those fits, use fresh_chat and ask the user to repeat the question after it. If "
+                "none does, use fresh_chat too, and write the request after it."
+            )
         request = make_request(
             args, mechanic.claude_version, [tool["name"] for tool in TOOLS]
         )
@@ -719,10 +733,15 @@ async def async_handle(
         if body.get("worker") is True:  # looks for jobs, says nothing about Claude
             return web.json_response(await mechanic.jobs.async_worker(body))
         if body.get("recall") is True:  # Claude is starting
-            return web.Response(text=mechanic.recall())
+            return web.Response(text=await mechanic.async_chat_started())
         update_now = await mechanic.async_heartbeat(body)
         return web.json_response(
-            {"ok": True, "version": VERSION, "update_now": update_now}
+            {
+                "ok": True,
+                "version": VERSION,
+                "update_now": update_now,
+                "new_tools": bool(mechanic.unknown_tools(TOOL_NAMES)),
+            }
         )
 
     try:
@@ -746,6 +765,7 @@ async def async_handle(
         reply["result"] = {}
     elif method == "tools/list":
         reply["result"] = {"tools": TOOLS}
+        await mechanic.async_listed_tools(TOOL_NAMES)
     elif method == "tools/call":
         reply["result"] = await _tool_result(hass, mechanic, params)
     else:

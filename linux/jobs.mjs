@@ -9,6 +9,7 @@ import {
 import { dirname, isAbsolute, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { readBluetooth } from "./bluetooth.mjs";
+import { startFresh } from "./fresh.mjs";
 import { Refused, changeSetting, readSettings } from "./compose-edit.mjs";
 
 const { AI_MECHANIC_URL: url, AI_MECHANIC_KEY: key } = process.env;
@@ -187,6 +188,7 @@ async function undo({ project, service, change: id }) {
 }
 
 const KINDS = { update: (job) => update(job.project), settings: (job) => settings(job.project), change, undo,
+  fresh: () => ({ ok: true }), // the work follows after the answer, see below
   bluetooth: async () => ({ ok: true, ...(await readBluetooth()) }) };
 
 async function work(job) {
@@ -209,13 +211,16 @@ try {
 }
 if (job) {
   const result = { id: job.id, ...(await work(job)) };
+  let sent = false;
   // Home Assistant itself may be restarting because of this update.
   for (let attempt = 0; attempt < 90; attempt += 1) {
     try {
       await post({ result });
+      sent = true;
       break;
     } catch {
       await sleep(RETRY_MS);
     }
   }
+  if (sent && job.kind === "fresh") await startFresh();
 }

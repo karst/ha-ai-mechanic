@@ -41,6 +41,16 @@ if [ -n "$chat" ] && [ "$chat" != "$(cat "$base/refreshed" 2>/dev/null || true)"
   systemctl --user try-restart ai-mechanic.service
 fi
 
+# This chat misses new tools. Don't wait long, but try only once for a version.
+if grep -qE '"new_tools": *true' <<< "$answer" &&
+  [ "$theirs" != "$(cat "$base/tools-version" 2>/dev/null || true)" ]; then
+  bash "$base/quiet.sh" 2 || exit 0 # in use, so next time
+  echo "$theirs" > "$base/tools-version"
+  echo "$theirs" > "$base/ha-version"
+  systemctl --user try-restart ai-mechanic.service
+  exit 0
+fi
+
 # Home Assistant changed version: Claude only sees new tools after a restart.
 seen="$(cat "$base/ha-version" 2>/dev/null || true)"
 if [ "$theirs" != "$seen" ]; then

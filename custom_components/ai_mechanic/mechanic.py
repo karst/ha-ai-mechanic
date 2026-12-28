@@ -91,6 +91,7 @@ def format_list(problems: list[Problem], heading: str) -> str:
 
 
 REPORT_EXPECTED_WITHIN = 720  # it reports every 5 minutes
+FRESH_WITHIN = 480  # it waits for the answer, at most 5 minutes
 NOT_IN_BACKGROUND = (
     "Claude is probably running in a window that was opened by hand. Someone has to "
     "type /exit there, and then run on the Linux machine: "
@@ -140,6 +141,7 @@ class Mechanic:
         self._out_of_sync_since: float | None = None
         self._out_of_sync_told = False
         self.installing = False  # a custom integration
+        self._fresh_since: float | None = None
         self.checked: Checked | None = None
 
     def option(self, key: str, default: Any) -> Any:
@@ -163,6 +165,7 @@ class Mechanic:
             "note": None,
             "events": [],
             "told_devices": {},
+            "chat_tools": None,
             **(stored or {}),
         }
         # Someone who has just installed this doesn't need the history.
@@ -226,6 +229,37 @@ class Mechanic:
         """Remember something that Claude may need later."""
         add_event(self._data["events"], kind, text)
         await self._save()
+
+    async def async_listed_tools(self, names: list[str]) -> None:
+        """Claude has just looked up its tools, so it knows these."""
+        if self._data["chat_tools"] != names:
+            self._data["chat_tools"] = names
+            await self._save()
+
+    def unknown_tools(self, names: list[str]) -> list[str]:
+        """Return the tools that Claude's running chat doesn't know yet."""
+        known = self._data["chat_tools"]
+        return [] if known is None else [n for n in names if n not in known]
+
+    async def async_fresh_chat(self) -> str:
+        """Let the Linux side start a new chat, after this answer."""
+        await self.jobs.async_ask("fresh")
+        self._fresh_since = time.monotonic()
+        return (
+            "The chat restarts a few seconds after your answer. Tell the user in one "
+            "line, and do nothing else. Home Assistant sends a message when you're back."
+        )
+
+    async def async_chat_started(self) -> str:
+        """Claude is starting: give it what it knew."""
+        if self._fresh_since is not None:
+            self._fresh_since = None
+            self.entry.async_create_background_task(
+                self.hass,
+                self.async_tell("✅ I've started fresh, with my newest tools. What can I do?"),
+                "ai_mechanic fresh chat",
+            )
+        return self.recall()
 
     async def async_note(self, text: str) -> str:
         """Keep Claude's note. It replaces the one before."""
@@ -402,6 +436,12 @@ class Mechanic:
                 )
             if messages:
                 await self._save()
+        if (
+            self._fresh_since is not None
+            and time.monotonic() - self._fresh_since > FRESH_WITHIN
+        ):
+            self._fresh_since = None
+            messages.append(f"⚠️ I couldn't start a fresh chat. {NOT_IN_BACKGROUND}")
         if late := await self.jobs.async_check_late():
             messages.append(late)
         for message in messages:

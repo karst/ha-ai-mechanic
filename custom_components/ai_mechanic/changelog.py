@@ -3,6 +3,10 @@
 from .const import VERSION
 
 CHANGES: dict[str, list[str]] = {
+    "0.24.0": [
+        "Say \"start fresh\" and I begin a new chat right away, with my newest tools.",
+        "After an update I get my new tools sooner: after 2 quiet minutes, not 10.",
+    ],
     "0.23.0": [
         "I can make a new, empty dashboard when you ask, and put a card from "
         "Experiments on it.",

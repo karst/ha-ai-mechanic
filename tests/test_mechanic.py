@@ -230,7 +230,7 @@ async def test_mcp_basics(hass, mechanic, hass_client_no_auth):
     init = await (await rpc(client, "initialize", {"protocolVersion": "2025-06-18"})).json()
     assert init["result"]["protocolVersion"] == "2025-06-18"
     names = {t["name"] for t in (await (await rpc(client, "tools/list")).json())["result"]["tools"]}
-    assert "update_automation" in names and len(names) == 50
+    assert "update_automation" in names and len(names) == 51
     assert (await tool(client, "scan"))[0] == "No problems."
     assert (await tool(client, "details", number=4))[1]
     assert (await tool(client, "nope"))[1]
@@ -1552,3 +1552,60 @@ async def test_create_dashboard(hass, boards, hass_client_no_auth):
     # Another address if that one is taken by something else
     hass.data["frontend_panels"]["dashboard-kitchen"] = hass.data["frontend_panels"]["dashboard-cleanup-day"]
     assert json.loads((await tool(client, "create_dashboard", title="Kitchen"))[0])["dashboard"] == "dashboard-kitchen-2"
+
+
+async def test_fresh_chat(hass, mechanic, aioclient_mock, hass_client_no_auth):
+    from custom_components.ai_mechanic import mcp
+
+    client = await hass_client_no_auth()
+    head = {"Authorization": f"Bearer {KEY}"}
+
+    async def beat():
+        return await (await client.post("/api/ai_mechanic/heartbeat", json={"version": "0.24.0"}, headers=head)).json()
+
+    async def start():
+        return await (await client.post("/api/ai_mechanic/heartbeat", json={"recall": True}, headers=head)).text()
+
+    ask = {"goal": "x", "stopped": "y", "need": "z"}
+    assert (await beat())["new_tools"] is False  # nothing known about the chat yet
+    await rpc(client, "tools/list")
+    assert (await beat())["new_tools"] is False
+    with patch.object(mcp, "TOOL_NAMES", [*mcp.TOOL_NAMES, "brand_new"]):
+        # Also after the update that brought the tool
+        await hass.config_entries.async_reload(mechanic.entry.entry_id)
+        assert (await beat())["new_tools"] is True
+        text, failed = await tool(client, "request_ability", **ask)
+        assert failed and "brand_new" in text and "fresh_chat" in text
+        await rpc(client, "tools/list")
+        assert (await beat())["new_tools"] is False
+    mechanic = hass.data[DOMAIN]
+    assert "brand_new" not in (await tool(client, "request_ability", **ask))[0]
+
+    assert (await tool(client, "fresh_chat"))[1]  # the Linux side isn't ready
+    await _worker(client, abilities=["fresh"])
+
+    async def linux_side():
+        job = (await _worker(client, abilities=["fresh"], wait=True))["job"]
+        assert job["kind"] == "fresh"
+        await _worker(client, abilities=["fresh"], result={"id": job["id"], "ok": True})
+
+    for back in (True, False):
+        side = hass.async_create_task(linux_side())
+        text, failed = await tool(client, "fresh_chat")
+        await side
+        assert not failed and "after your answer" in text
+        count = len(sent(aioclient_mock))
+        await mechanic._watch(None)
+        assert len(sent(aioclient_mock)) == count
+        if back:
+            assert "What you knew before" in await start()
+            await hass.async_block_till_done(wait_background_tasks=True)
+            assert "started fresh" in sent(aioclient_mock)[-1]
+            await start()  # a later start says nothing
+        else:
+            mechanic._fresh_since -= 1000
+            await mechanic._watch(None)
+            assert "couldn't start a fresh chat" in sent(aioclient_mock)[-1]
+        await mechanic._watch(None)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert len(sent(aioclient_mock)) == count + 1
