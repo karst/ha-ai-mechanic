@@ -5,6 +5,7 @@ from datetime import timedelta
 import json
 import logging
 import sys
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -229,7 +230,7 @@ async def test_mcp_basics(hass, mechanic, hass_client_no_auth):
     init = await (await rpc(client, "initialize", {"protocolVersion": "2025-06-18"})).json()
     assert init["result"]["protocolVersion"] == "2025-06-18"
     names = {t["name"] for t in (await (await rpc(client, "tools/list")).json())["result"]["tools"]}
-    assert "update_automation" in names and len(names) == 44
+    assert "update_automation" in names and len(names) == 45
     assert (await tool(client, "scan"))[0] == "No problems."
     assert (await tool(client, "details", number=4))[1]
     assert (await tool(client, "nope"))[1]
@@ -1466,3 +1467,49 @@ async def test_new_device_in_daily_report_is_remembered(hass, mechanic):
         assert await again.async_report() is None
         flows.append(_found("Lamp"))
         assert "Lamp (Shelly)" in await again.async_report()
+
+
+async def test_diagnose_bluetooth(hass, mechanic, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    entry = MockConfigEntry(domain="bluetooth", title="UB500 (0C:EF:15:5D:96:80)", unique_id="0C:EF:15:5D:96:80")
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, ConfigEntryState.SETUP_RETRY, "address 0C:EF:15:5D:96:80 not found")
+    # Without the Linux side, there is still Home Assistant's own view
+    data = json.loads((await tool(client, "diagnose_bluetooth"))[0])
+    assert "update the Linux side" in data["machine_not_read"]
+    assert data["home_assistant"]["configured"] == [{
+        "title": "UB500 ((address …96:80))", "state": "setup_retry", "reason": "address (address …96:80) not found"}]
+    assert "net_admin" in data["home_assistant"]["container"]
+
+    abilities = [*ALL, "bluetooth"]
+
+    async def linux_side():
+        job = (await _worker(client, abilities=abilities, wait=True))["job"]
+        assert job["kind"] == "bluetooth" and set(job) == {"id", "kind"}
+        await _worker(client, abilities=abilities, result={
+            "id": job["id"], "ok": True, "secret": "SECRET", "system": {"kernel": "6.8", "hostname": "SECRET"},
+            "adapters": [{"name": "hci0", "powered": "off", "serial": "SECRET"}, "SECRET"], "usb": "SECRET",
+            "log": [{"text": "hci0 AA:BB:CC:DD:EE:FF api_key failed\u202e", "times": 2}] * 99,
+            "modules": ["btusb"], "log_readable": "SECRET",
+        })
+
+    hass.config.components.add("bluetooth")
+
+    class Manager:
+        async def async_get_bluetooth_adapters(self, cached):
+            return {"hci1": {"address": "AA:BB:CC:DD:EE:01", "manufacturer": "Intel", "powered": False}}
+
+    api = SimpleNamespace(
+        _get_manager=lambda _hass: Manager(),
+        async_current_scanners=lambda _hass: [SimpleNamespace(name="hci1 (AA:BB:CC:DD:EE:01)", scanning=False)])
+    await _worker(client, abilities=abilities)
+    side = hass.async_create_task(linux_side())
+    with patch.dict(sys.modules, {"homeassistant.components.bluetooth.api": api}):
+        text, failed = await tool(client, "diagnose_bluetooth")
+    await side
+    assert not failed and "SECRET" not in text and "AA:BB" not in text and "0C:EF" not in text
+    data = json.loads(text)
+    assert data["machine"]["adapters"] == [{"name": "hci0", "powered": "off"}, {}]
+    assert len(data["machine"]["log"]) == 40 and data["machine"]["log_readable"] is False
+    assert data["home_assistant"]["adapters"][0]["address"] == "(address …EE:01)"
+    assert data["home_assistant"]["scanners"][0]["scanning"] is False

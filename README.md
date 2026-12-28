@@ -85,6 +85,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - **add the missing containers to my Resources dashboard**: Claude looks at what is there and shows an improved card first
 - **put card 1 on my phone dashboard**: publish it, after your tap on Allow
 - **why hasn't my bed sensor triggered?**: look back up to 10 days, if Home Assistant records that sensor
+- **why doesn't Bluetooth work?**: looks at the adapters, drivers, firmware and system log of your server, without changing anything
 - **which devices can I still add?**: what Home Assistant has noticed on your network and Bluetooth, with an integration that may fit. The daily update mentions a new one once
 - **any notifications?** or **dismiss the hOn ones**: read, search and clear the notifications in Home Assistant
 - **what do you still need?**: see the requests for abilities Claude was missing. When it can't do something, it writes one that you can paste to whoever maintains this repository

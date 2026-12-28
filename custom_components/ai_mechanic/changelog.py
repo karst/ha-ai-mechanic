@@ -3,6 +3,10 @@
 from .const import VERSION
 
 CHANGES: dict[str, list[str]] = {
+    "0.21.0": [
+        "I can find out why Bluetooth doesn't work: the adapter, its driver and "
+        "firmware, or the access that Home Assistant has.",
+    ],
     "0.20.0": [
         "Your daily update says when Home Assistant finds a new device that it can "
         "add. I mention each one once, and remember which ones I listed before.",

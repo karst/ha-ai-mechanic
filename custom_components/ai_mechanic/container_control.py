@@ -237,10 +237,22 @@ class ComposeJobs:
         """Return the safe settings of every service in a project."""
         self._check_ready("settings")
         await self._containers(project)
+        services = (await self.async_ask("settings", project=project)).get("services")
+        return {
+            name: {
+                key: self._shown(key, settings.get(key)) for key in SETTINGS
+            }
+            for name, settings in (services if isinstance(services, dict) else {}).items()
+            if NAME.fullmatch(name) and isinstance(settings, dict)
+        }
+
+    async def async_ask(self, kind: str, **more: str) -> dict[str, Any]:
+        """Let the Linux side look something up, and wait for the answer."""
+        self._check_ready(kind)
         if self._answer and not self._answer.done():
-            raise FixError("I'm already looking at a compose file. Try again in a moment.")
+            raise FixError("I'm already looking something up. Try again in a moment.")
         self._answer = asyncio.get_running_loop().create_future()
-        self._question = {"id": uuid.uuid4().hex, "kind": "settings", "project": project}
+        self._question = {"id": uuid.uuid4().hex, "kind": kind, **more}
         self._wake.set()
         try:
             async with asyncio.timeout(READ_WITHIN):
@@ -251,14 +263,7 @@ class ComposeJobs:
             self._question = self._answer = None
         if result.get("ok") is not True:
             raise FixError(f"That didn't work: {self._reason(result)}")
-        services = result.get("services")
-        return {
-            name: {
-                key: self._shown(key, settings.get(key)) for key in SETTINGS
-            }
-            for name, settings in (services if isinstance(services, dict) else {}).items()
-            if NAME.fullmatch(name) and isinstance(settings, dict)
-        }
+        return result
 
     @staticmethod
     def _shown(key: str, value: Any) -> str:
@@ -347,7 +352,7 @@ class ComposeJobs:
         if (
             self._question
             and not self._question.get("sent")
-            and "settings" in self._abilities
+            and self._question["kind"] in self._abilities
         ):
             question = dict(self._question)
             self._question["sent"] = True

@@ -1,5 +1,5 @@
-// Updates Docker Compose projects, or changes a safe setting in their files, when
-// the user asked for it in Telegram. Home Assistant only gives names and one
+// Updates Docker Compose projects, changes a safe setting in their files, or looks
+// at the Bluetooth hardware, when the user asked for it in Telegram. Home Assistant only gives names and one
 // checked value. Everything else comes from Docker itself, and only fixed commands are run, never through a shell.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { readBluetooth } from "./bluetooth.mjs";
 import { Refused, changeSetting, readSettings } from "./compose-edit.mjs";
 
 const { AI_MECHANIC_URL: url, AI_MECHANIC_KEY: key } = process.env;
@@ -185,7 +186,8 @@ async function undo({ project, service, change: id }) {
   return apply(place, service, saved.file, now, saved.before);
 }
 
-const KINDS = { update: (job) => update(job.project), settings: (job) => settings(job.project), change, undo };
+const KINDS = { update: (job) => update(job.project), settings: (job) => settings(job.project), change, undo,
+  bluetooth: async () => ({ ok: true, ...(await readBluetooth()) }) };
 
 async function work(job) {
   try {

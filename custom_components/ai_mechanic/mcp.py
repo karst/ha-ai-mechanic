@@ -19,6 +19,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from . import container_control, containers, dashboards, fixes, notifications, yaml_files
+from .bluetooth_host import async_diagnose
 from .changelog import CHANGES
 from .discovery import async_find_devices
 from .entity_history import async_history
@@ -162,6 +163,13 @@ TOOLS = [
         "remove_automation",
         "Remove an automation that was made with create_automation.",
         AUTOMATION,
+    ),
+    _tool(
+        "diagnose_bluetooth",
+        "Why Bluetooth doesn't work: the adapters, drivers, firmware and log lines of "
+        "the machine, and what Home Assistant sees itself. Read-only.",
+        {},
+        True,
     ),
     _tool(
         "list_containers",
@@ -484,6 +492,8 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
     if name == "remove_automation":
         await fixes.remove_automation(hass, args["entity_id"])
         return "Removed."
+    if name == "diagnose_bluetooth":
+        return _json(await async_diagnose(hass, mechanic))
     if name == "list_containers":
         overview = await containers.async_overview(hass)
         for container in overview["containers"]:
