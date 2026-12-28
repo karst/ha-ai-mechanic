@@ -53,6 +53,7 @@
       "mcp__mechanic__use_control",
       "mcp__mechanic__restart_home_assistant",
       "mcp__mechanic__publish_card",
+      "mcp__mechanic__create_dashboard",
       "mcp__mechanic__remove_card",
       "mcp__mechanic__create_automation",
       "mcp__mechanic__remove_automation",

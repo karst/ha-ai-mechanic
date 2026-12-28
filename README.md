@@ -84,6 +84,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - **make it a graph**: change that card
 - **add the missing containers to my Resources dashboard**: Claude looks at what is there and shows an improved card first
 - **put card 1 on my phone dashboard**: publish it, after your tap on Allow
+- **make a Cleaning dashboard for card 3**: a new dashboard, without changing the ones you have
 - **why hasn't my bed sensor triggered?**: look back up to 10 days, if Home Assistant records that sensor
 - **why doesn't Bluetooth work?**: looks at the adapters, drivers, firmware and system log of your server, without changing anything
 - **install Philips HomeID**: installs a custom integration after a backup and your tap, and gives you the link to set it up

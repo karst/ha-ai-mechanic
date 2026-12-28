@@ -3,6 +3,10 @@
 from .const import VERSION
 
 CHANGES: dict[str, list[str]] = {
+    "0.23.0": [
+        "I can make a new, empty dashboard when you ask, and put a card from "
+        "Experiments on it.",
+    ],
     "0.22.0": [
         "I can install a custom integration when you ask, after a backup and your tap "
         "on Allow. If it isn't in the Marketplace's own list, I check its code first.",

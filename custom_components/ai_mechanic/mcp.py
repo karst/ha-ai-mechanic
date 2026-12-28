@@ -389,6 +389,13 @@ TOOLS = [
         },
     ),
     _tool(
+        "create_dashboard",
+        "Make a new dashboard with one empty view, for publish_card. Existing "
+        "dashboards aren't changed.",
+        {"title": {"type": "string"}},
+        optional={"icon": {"type": "string", "description": "For example mdi:broom"}},
+    ),
+    _tool(
         "request_ability",
         "Write a request for an ability you don't have. The user pastes it to the "
         "Claude that maintains AI Mechanic. Changes nothing in the home.",
@@ -645,6 +652,10 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
         )
         await mechanic.async_changed(undo)
         return "The card is on that dashboard. It can be undone."
+    if name == "create_dashboard":
+        undo = await dashboards.async_create(hass, str(args["title"]), args.get("icon"))
+        await mechanic.async_changed(undo)
+        return _json({"dashboard": undo["dashboard"], "view": 1, "note": "It can be undone while empty."})
     if name == "request_ability":
         request = make_request(
             args, mechanic.claude_version, [tool["name"] for tool in TOOLS]

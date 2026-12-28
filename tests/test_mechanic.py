@@ -230,7 +230,7 @@ async def test_mcp_basics(hass, mechanic, hass_client_no_auth):
     init = await (await rpc(client, "initialize", {"protocolVersion": "2025-06-18"})).json()
     assert init["result"]["protocolVersion"] == "2025-06-18"
     names = {t["name"] for t in (await (await rpc(client, "tools/list")).json())["result"]["tools"]}
-    assert "update_automation" in names and len(names) == 49
+    assert "update_automation" in names and len(names) == 50
     assert (await tool(client, "scan"))[0] == "No problems."
     assert (await tool(client, "details", number=4))[1]
     assert (await tool(client, "nope"))[1]
@@ -1513,3 +1513,42 @@ async def test_diagnose_bluetooth(hass, mechanic, hass_client_no_auth):
     assert len(data["machine"]["log"]) == 40 and data["machine"]["log_readable"] is False
     assert data["home_assistant"]["adapters"][0]["address"] == "(address …EE:01)"
     assert data["home_assistant"]["scanners"][0]["scanning"] is False
+
+
+async def test_create_dashboard(hass, boards, hass_client_no_auth):
+    from homeassistant.components.lovelace.const import LOVELACE_DATA
+
+    client = await hass_client_no_auth()
+    mechanic = hass.data[DOMAIN]
+    before = set(hass.data[LOVELACE_DATA].dashboards)
+    text, failed = await tool(client, "create_dashboard", title=" Cleanup  day ", icon="mdi:broom")
+    assert not failed, text
+    made = json.loads(text)
+    assert (made["dashboard"], made["view"]) == ("dashboard-cleanup-day", 1)
+    board = hass.data[LOVELACE_DATA].dashboards["dashboard-cleanup-day"]
+    assert board.config["title"] == "Cleanup day" and board.config["icon"] == "mdi:broom"
+    assert "dashboard-cleanup-day" in hass.data["frontend_panels"]
+    listed = json.loads((await tool(client, "list_dashboards"))[0])
+    assert {"dashboard": "dashboard-cleanup-day", "title": "Cleanup day",
+            "views": [{"view": 1, "title": "Cleanup day"}]} in listed
+    for wrong in ({"title": "cleanup DAY"}, {"title": " "}, {"title": "!!"}, {"title": "x", "icon": "<svg>"}):
+        assert (await tool(client, "create_dashboard", **wrong))[1], wrong
+    assert set(hass.data[LOVELACE_DATA].dashboards) == before | {"dashboard-cleanup-day"}
+
+    # Empty: undo takes only the new one away. The same name can be used again
+    assert not (await tool(client, "undo"))[1]
+    assert set(hass.data[LOVELACE_DATA].dashboards) == before
+    assert (await boards["my-phone"].async_load(False))["views"][0]["title"] == "Home"
+    assert not (await tool(client, "create_dashboard", title="Cleanup day"))[1]
+    saved = mechanic.stored["undo"]
+
+    # A card goes on it, and after that it isn't thrown away
+    await tool(client, "try_card", title="Clean", card={"type": "markdown", "content": "Hi"})
+    text, failed = await tool(client, "publish_card", summary="x", number=1, dashboard="dashboard-cleanup-day", view=1)
+    assert not failed, text
+    mechanic.stored["undo"] = saved
+    text, failed = await tool(client, "undo")
+    assert failed and "isn't empty" in text
+    # Another address if that one is taken by something else
+    hass.data["frontend_panels"]["dashboard-kitchen"] = hass.data["frontend_panels"]["dashboard-cleanup-day"]
+    assert json.loads((await tool(client, "create_dashboard", title="Kitchen"))[0])["dashboard"] == "dashboard-kitchen-2"

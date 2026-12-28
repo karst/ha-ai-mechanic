@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import inspect
 import json
 import re
 from typing import Any
@@ -21,6 +22,7 @@ from homeassistant.helpers import (
     entity_registry as er,
 )
 from homeassistant.helpers.network import NoURLAvailableError, get_url
+from homeassistant.util import slugify
 
 from .const import PROTECTED_DOMAINS
 from .fixes import FORBIDDEN, PROTECTED, FixError
@@ -418,6 +420,70 @@ async def async_unpublish(hass: HomeAssistant, saved: Json) -> None:
                 await board.async_save(config)
                 return
     raise FixError("That card was changed or removed, so it was left alone.")
+
+
+# New dashboards
+
+
+def _collection(hass: HomeAssistant) -> Any:
+    """Return Home Assistant's own list of dashboards.
+
+    It is only reachable through the command that the settings page uses.
+    """
+    handler = hass.data.get("websocket_api", {}).get("lovelace/dashboards/create")
+    owner = getattr(inspect.unwrap(handler[0]), "__self__", None) if handler else None
+    if (collection := getattr(owner, "storage_collection", None)) is None:
+        raise FixError(
+            "I can't make dashboards in this version of Home Assistant. "
+            "Do it in Settings > Dashboards."
+        )
+    return collection
+
+
+async def async_create(hass: HomeAssistant, title: str, icon: str | None) -> Json:
+    """Make a new dashboard with one empty view. Never touches another one."""
+    boards = _dashboards(hass)
+    title = " ".join(title.split())[:40]
+    if not title or slugify(title) == "unknown":
+        raise FixError("Give the dashboard a name.")
+    icon = icon or "mdi:view-dashboard"
+    if not re.fullmatch(r"[a-z0-9]+:[a-z0-9-]{1,60}", icon):
+        raise FixError("An icon looks like mdi:broom.")
+    if any(
+        str((b.config or {}).get("title", "")).lower() == title.lower()
+        for b in boards.values()
+    ):
+        raise FixError("There is already a dashboard with that name. Use list_dashboards.")
+    base = f"dashboard-{slugify(title, separator='-')}"
+    path, number = base, 1
+    while path in boards or frontend.async_panel_exists(hass, path):
+        number += 1
+        path = f"{base}-{number}"
+    collection = _collection(hass)
+    item = await collection.async_create_item(
+        {
+            "url_path": path,
+            "title": title,
+            "icon": icon,
+            "require_admin": False,
+            "show_in_sidebar": True,
+        }
+    )
+    config = {"views": [{"title": title, "type": "sections", "sections": []}]}
+    try:
+        await boards[path].async_save(config)
+    except Exception as err:
+        await collection.async_delete_item(item["id"])
+        raise FixError("The dashboard couldn't be saved, so nothing was made.") from err
+    return {"kind": "dashboard", "dashboard": path, "id": item["id"], "config": config}
+
+
+async def async_uncreate(hass: HomeAssistant, saved: Json) -> None:
+    """Undo async_create, but only while the dashboard is still empty."""
+    board = _find_board(hass, saved["dashboard"])
+    if await board.async_load(False) != saved["config"]:
+        raise FixError("That dashboard isn't empty anymore, so it was left alone.")
+    await _collection(hass).async_delete_item(saved["id"])
 
 
 def find_entities(hass: HomeAssistant, query: str) -> list[Json]:

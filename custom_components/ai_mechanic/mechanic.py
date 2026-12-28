@@ -606,6 +606,10 @@ class Mechanic:
             await dashboards.async_unpublish(self.hass, saved)
             await self.async_changed(None)
             return "That dashboard is back to how it was before the card."
+        if saved.get("kind") == "dashboard":
+            await dashboards.async_uncreate(self.hass, saved)
+            await self.async_changed(None)
+            return "The new dashboard is gone again."
         if saved.get("kind") == "compose":
             text = await self.jobs.async_undo(saved)
             await self.async_changed(None)
