@@ -1,7 +1,7 @@
 {
   "domain": "ai_mechanic",
   "name": "AI Mechanic",
-  "after_dependencies": ["automation", "backup", "frontend", "lovelace", "system_log", "trace"],
+  "after_dependencies": ["automation", "backup", "frontend", "lovelace", "recorder", "system_log", "trace"],
   "codeowners": ["@karst"],
   "config_flow": true,
   "dependencies": ["http"],
@@ -11,5 +11,5 @@
   "issue_tracker": "https://github.com/karst/ha-ai-mechanic/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.17.1"
+  "version": "0.18.0"
 }

@@ -20,6 +20,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from . import container_control, containers, dashboards, fixes, notifications, yaml_files
 from .changelog import CHANGES
+from .entity_history import async_history
 from .const import CONF_KEY, MAX_LINES, VERSION
 from .mechanic import Mechanic
 from .memory import describe_action
@@ -250,6 +251,14 @@ TOOLS = [
         "Find entities for a card or automation by name, area or ID. Every word has to match.",
         {"query": {"type": "string", "description": "For example living room temperature"}},
         True,
+    ),
+    _tool(
+        "entity_history",
+        "When an entity last changed, and its changes in the last hours or days, "
+        "newest first. Also shows the other entities of the same device.",
+        {"entity_id": {"type": "string", "description": "From find_entities"}},
+        True,
+        {"hours": {"type": "integer", "description": "24 if left out, at most 240"}},
     ),
     _tool("experiments", "List the cards in the Experiments dashboard.", {}, True),
     _tool(
@@ -510,6 +519,12 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
         return f"{text} It can be undone."
     if name == "find_entities":
         return _json(dashboards.find_entities(hass, str(args["query"])))
+    if name == "entity_history":
+        return _json(
+            await async_history(
+                hass, str(args["entity_id"]), _optional_int(args, "hours")
+            )
+        )
     if name == "experiments":
         return _json(await mechanic.experiments.async_list())
     if name == "try_card":
