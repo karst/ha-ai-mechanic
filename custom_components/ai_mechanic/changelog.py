@@ -3,6 +3,10 @@
 from .const import VERSION
 
 CHANGES: dict[str, list[str]] = {
+    "0.29.0": [
+        "I can show which addresses are banned after wrong logins, and lift one ban "
+        "after your tap on Allow. No restart needed.",
+    ],
     "0.28.0": [
         "Say \"add this to Alexa and Google\" and I share a device with them, with the "
         "name you want to say. I can also list what they see, and remove it.",

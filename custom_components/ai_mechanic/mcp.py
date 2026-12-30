@@ -19,6 +19,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from . import (
+    bans,
     container_control,
     containers,
     dashboards,
@@ -245,6 +246,17 @@ TOOLS = [
                 "the main name, and the only one Alexa uses. Other names are kept",
             }
         },
+    ),
+    _tool(
+        "banned_addresses",
+        "List the IP addresses that Home Assistant banned after wrong logins, with the time.",
+        {},
+        True,
+    ),
+    _tool(
+        "lift_ban",
+        "Let one banned IP address log in again. Works right away.",
+        {"address": {"type": "string", "description": "Exact address from banned_addresses"}},
     ),
     _tool(
         "restart_home_assistant",
@@ -641,6 +653,10 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
         )
         await mechanic.async_changed(undo)
         return _json(result)
+    if name == "banned_addresses":
+        return _json(bans.list_bans(hass))
+    if name == "lift_ban":
+        return await bans.async_lift(hass, str(args["address"]))
     if name == "restart_home_assistant":
         return await mechanic.async_restart()
     if name == "create_automation":

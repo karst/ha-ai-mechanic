@@ -77,6 +77,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - **test the ice maker automation**: Claude switches the plug off and on again, after your tap on Allow, and checks what happened
 - **add the air purifier to Alexa and Google**: share a device through Home Assistant Cloud, with the name you want to say
 - **what can Alexa see?**: list what is shared
+- **am I banned?**: see which addresses are banned after wrong logins, and lift one after your tap
 - **calibrate the living room valve**: use a maintenance control the device offers in Home Assistant
 - **tell me when the washing machine is done**: Claude makes an automation once, and Home Assistant messages you from then on without AI
 - **what do you watch for me?**: see those automations, and remove one
@@ -113,6 +114,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - Custom integrations are made by others and get full access to Home Assistant. Those in the Marketplace's own list are installed after a backup and your tap. For any other on GitHub, Home Assistant downloads the code, refuses known signs of harm, and makes Claude read what stands out before you get to choose. The installed files must be exactly the ones that were checked, or they are removed again. This lowers the risk, but can't prove that code is safe. Extra Python packages and later updates aren't checked.
 - Claude can only switch plugs, lights and helpers after your tap, for a test you asked for. Doors, gates, locks, alarms and sirens are refused, and so is switching off what looks like your router or server. That goes by name, so read what the request says. After an off-and-on test the device is switched on again, also if Home Assistant restarts in between.
 - Sharing with Alexa or Google needs your tap, and can be undone. Locks, alarms, doors, gates, cameras and scripts can't be shared from here.
+- Lifting a login ban is always one address at a time, after your tap. Claude can't add bans, change who may log in, or change the limit.
 - An automation change is checked first, and the old version is kept for **undo**. An update only starts after a backup.
 - Only allow yourself in Telegram: anyone on the allowlist can approve fixes.
 - When you chat, the details Claude looks up, such as problems and the names and states of the entities for a card, are sent to Anthropic, like any other Claude conversation.
