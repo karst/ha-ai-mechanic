@@ -81,6 +81,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - **calibrate the living room valve**: use a maintenance control the device offers in Home Assistant
 - **tell me when the washing machine is done**: Claude makes an automation once, and Home Assistant messages you from then on without AI
 - **what do you watch for me?**: see those automations, and remove one
+- **which containers can be updated?**: see which images are newer in their registry, per project. The daily update says so too
 - **are all my containers healthy?**: see what needs attention and what isn't monitored yet
 - **restart jellyfin** or **update 00-infra**: control one container, or update a whole Compose project
 - **pin jellyfin to 10.11.4** or **give syncthing 1g of memory**: change a safe setting in a compose file
@@ -108,6 +109,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - Claude gets its own key, which only opens the AI Mechanic tools. It has no Home Assistant login, and can't use the terminal on your Linux machine. The only files it can open without asking are the photos and files you send it in Telegram, and your keys are blocked.
 - Home Assistant enforces the off-limits list, whatever Claude tries. It refuses to change any automation that involves a lock or alarm, so fix those by hand.
 - For the container overview, Home Assistant uses the Docker access that you already gave to Monitor Docker. Claude only gets names, projects, images, state, health, restarts and uptime. Commands, environment variables, labels, mounts and logs are never passed on.
+- Looking for newer images downloads nothing. Registries are asked without an account. For private images, Docker uses the login it already has, and Claude never sees that.
 - Every start, stop, restart and update of containers needs your tap. Home Assistant can't be stopped. Your Linux user updates Compose projects, and only projects that Docker already knows. There are no free commands. Updates have no automatic way back, so pin the version of images that you don't want to change.
 - In compose files, only the image version, restart policy, memory, CPU, time zone and healthcheck can be seen or changed. Your Linux user compares the file before and after, and refuses if anything else would differ. `.env` files are never opened by AI Mechanic (Docker itself does read them). The last 20 versions of changed files are in `~/ai-mechanic/compose-backups`.
 - Protect your Telegram account with two-step verification: whoever can use it can also tap Allow.

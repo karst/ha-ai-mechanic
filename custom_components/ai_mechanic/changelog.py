@@ -3,6 +3,10 @@
 from .const import VERSION
 
 CHANGES: dict[str, list[str]] = {
+    "0.31.0": [
+        "Your daily update says which containers have a newer image, per project. You can "
+        "also ask \"which containers can be updated?\"",
+    ],
     "0.30.0": [
         "Say \"install all updates\": one tap on Allow, one backup, and one message at the end.",
         "An update or backup that hangs no longer blocks the rest. Ask \"how far are the "

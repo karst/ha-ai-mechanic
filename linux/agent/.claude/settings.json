@@ -37,6 +37,7 @@
       "mcp__mechanic__my_automations",
       "mcp__mechanic__diagnose_bluetooth",
       "mcp__mechanic__list_containers",
+      "mcp__mechanic__container_updates",
       "mcp__mechanic__compose_settings",
       "mcp__mechanic__list_yaml",
       "mcp__mechanic__read_yaml",

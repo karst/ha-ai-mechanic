@@ -9,6 +9,7 @@ import {
 import { dirname, isAbsolute, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { readBluetooth } from "./bluetooth.mjs";
+import { checkImages } from "./images.mjs";
 import { startFresh } from "./fresh.mjs";
 import { Refused, changeSetting, readSettings } from "./compose-edit.mjs";
 
@@ -202,6 +203,7 @@ async function updateSelf() {
 const KINDS = { update: (job) => update(job.project), settings: (job) => settings(job.project), change, undo,
   update_self: updateSelf,
   fresh: () => ({ ok: true }), // the work follows after the answer, see below
+  image_updates: () => checkImages({ docker }),
   bluetooth: async () => ({ ok: true, ...(await readBluetooth()) }) };
 
 async function work(job) {

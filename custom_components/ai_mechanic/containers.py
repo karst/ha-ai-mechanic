@@ -102,6 +102,7 @@ def _summary(item: dict[str, Any], full: dict[str, Any] | None) -> dict[str, Any
         "service": _match(NAME, (item.get("Labels") or {}).get(SERVICE_LABEL)),
         "image": _match(IMAGE, str(item.get("Image")).split("@")[0]) or "(unnamed)",
         "state": state if state in STATES else "unknown",
+        "id": (_match(CONTAINER_ID, item.get("Id")) or "")[:12],
     }
     if full is None:
         return found | {"health": "unknown"}

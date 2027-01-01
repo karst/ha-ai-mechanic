@@ -24,6 +24,7 @@ from . import (
     containers,
     dashboards,
     fixes,
+    image_updates,
     installer,
     notifications,
     switching,
@@ -327,6 +328,13 @@ TOOLS = [
         "list_containers",
         "List all Docker containers with their state, health, restarts, uptime and "
         "image, and whether Monitor Docker watches them. Read-only.",
+        {},
+        True,
+    ),
+    _tool(
+        "container_updates",
+        "Look up which running containers have a newer image, per Compose project. "
+        "Downloads and changes nothing. Takes up to a minute.",
         {},
         True,
     ),
@@ -710,9 +718,15 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
         return _json(await async_diagnose(hass, mechanic))
     if name == "list_containers":
         overview = await containers.async_overview(hass)
+        at, newer = image_updates.newer_ids(mechanic)
         for container in overview["containers"]:
             del container["service"]  # only needed inside AI Mechanic
+            if container.pop("id") in newer:
+                container["newer_image"] = True
+        overview["newer_images_looked_up"] = at or "not yet, use container_updates"
         return _json(overview)
+    if name == "container_updates":
+        return _json(await image_updates.async_overview(mechanic))
     if name == "control_container":
         return await container_control.async_control(
             hass, str(args["name"]), str(args["action"])

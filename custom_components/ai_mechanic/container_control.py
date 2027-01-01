@@ -254,7 +254,9 @@ class ComposeJobs:
             if NAME.fullmatch(name) and isinstance(settings, dict)
         }
 
-    async def async_ask(self, kind: str, **more: str) -> dict[str, Any]:
+    async def async_ask(
+        self, kind: str, within: float | None = None, **more: str
+    ) -> dict[str, Any]:
         """Let the Linux side look something up, and wait for the answer."""
         self._check_ready(kind)
         if self._answer and not self._answer.done():
@@ -263,7 +265,7 @@ class ComposeJobs:
         self._question = {"id": uuid.uuid4().hex, "kind": kind, **more}
         self._wake.set()
         try:
-            async with asyncio.timeout(READ_WITHIN):
+            async with asyncio.timeout(within or READ_WITHIN):
                 result = await self._answer
         except TimeoutError:
             raise FixError("The Linux side didn't answer. Try again in a minute.") from None

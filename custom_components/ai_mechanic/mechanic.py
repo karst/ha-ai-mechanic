@@ -55,6 +55,7 @@ from .const import (
 from .container_control import ComposeJobs
 from .discovery import async_new_devices
 from .hot_reload import async_hot_reload
+from .image_updates import async_report_lines
 from .installer import Checked
 from .memory import add_event, make_note, recall
 from .requests import add_request
@@ -184,6 +185,8 @@ class Mechanic:
             "told_devices": {},
             "chat_tools": None,
             "switch_back": None,
+            "images": None,
+            "told_images": {},
             **(stored or {}),
         }
         # Someone who has just installed this doesn't need the history.
@@ -358,6 +361,7 @@ class Mechanic:
 
     async def async_report(self) -> str | None:
         """Scan, do small fixes and send what is new. Quiet if nothing is."""
+        images = await async_report_lines(self)
         async with self._lock:
             await self._scan()
             done: list[str] = []
@@ -382,7 +386,7 @@ class Mechanic:
             news = changes_since(self._data["told_version"])
             self._data["told_version"] = VERSION
             devices = await async_new_devices(self.hass, self._data["told_devices"])
-            if new or fixed or done or devices or news:
+            if new or fixed or done or devices or images or news:
                 parts = []
                 if new:
                     self._number(new)
@@ -391,6 +395,7 @@ class Mechanic:
                 parts += [f"✅ Solved: {title}" for title in fixed]
                 if devices:
                     parts.append(devices)
+                parts += images
                 if news:
                     parts.append("🆕 New in AI Mechanic:")
                     parts += [f"• {line}" for line in news[:MAX_LINES]]
@@ -693,6 +698,10 @@ class Mechanic:
     def ignored(self) -> list[dict[str, str]]:
         """Return the ignore list."""
         return self._data["ignored"]
+
+    def active_ignores(self) -> list[dict[str, str]]:
+        """Return the rules of the ignore list that count now."""
+        return active_rules(self.hass, self.ignored)
 
     async def async_ignore(
         self, what: str, text: str, entity_id: str | None = None, state: str | None = None

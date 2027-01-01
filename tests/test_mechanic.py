@@ -230,7 +230,7 @@ async def test_mcp_basics(hass, mechanic, hass_client_no_auth):
     init = await (await rpc(client, "initialize", {"protocolVersion": "2025-06-18"})).json()
     assert init["result"]["protocolVersion"] == "2025-06-18"
     names = {t["name"] for t in (await (await rpc(client, "tools/list")).json())["result"]["tools"]}
-    assert "update_automation" in names and len(names) == 59
+    assert "update_automation" in names and len(names) == 60
     assert (await tool(client, "scan"))[0] == "No problems."
     assert (await tool(client, "details", number=4))[1]
     assert (await tool(client, "nope"))[1]
@@ -1756,3 +1756,71 @@ async def test_linux_side_that_does_not_update(hass, mechanic, aioclient_mock):
     await mechanic._watch(None)
     await mechanic._watch(None)
     assert len(sent(aioclient_mock)) == 1 and "still on 0.23.0" in sent(aioclient_mock)[0]
+
+
+async def test_newer_images(hass, mechanic, docker, aioclient_mock, hass_client_no_auth):
+    client = await hass_client_no_auth()
+    can = {"abilities": ["image_updates"]}
+
+    def image(n, name, status="newer", newest="a" * 16, project="home", **more):
+        return {"id": f"{n:064x}", "name": name, "project": project, "status": status, "newest": newest, **more}
+
+    images = [
+        image(0x1 << 220, "glances"), image(2, "ytm-pot", "current", fixed=True), image(3, "db", project=""),
+        image(4, "mine", "unknown", "", reason="private"), image(5, "pin", "pinned", ""), image(6, "own", "local", ""),
+        image(7, "zig", project="04-media"), image(8, "SECRET x", env="SECRET"), "SECRET",
+        image(9, "odd", "SECRET", "SECRET", reason="SECRET", extra="SECRET"),
+    ]
+
+    async def answer():
+        job = (await _worker(client, wait=True, **can))["job"]
+        assert job["kind"] == "image_updates"
+        await _worker(client, result={"id": job["id"], "ok": True, "images": images}, **can)
+
+    async def report():
+        await _worker(client, **can)
+        side = hass.async_create_task(answer())
+        text = await mechanic.async_report()
+        await side
+        return text
+
+    assert await mechanic.async_report() is None  # no Linux side: nothing to tell
+    assert "not yet" in json.loads((await tool(client, "list_containers"))[0])["newer_images_looked_up"]
+    assert await report() == (
+        "🐳 3 containers can be updated:\n• 04-media: zig\n• home: glances\n• without a project: db\n"
+        'Say for example "update 04-media".')
+    assert await report() is None  # the same ones aren't repeated
+    # One is newer again, one is updated, and one can't be reached today
+    images[0]["newest"], images[2]["status"], images[6]["status"] = "b" * 16, "current", "unknown"
+    assert (await report()).startswith("🐳 1 container can be updated:\n• home: glances")
+    images[6]["status"] = "newer"
+    assert await report() is None
+
+    side = hass.async_create_task(answer())
+    text, failed = await tool(client, "container_updates")
+    await side
+    assert not failed and "SECRET" not in text
+    found = json.loads(text)
+    assert found["newer_image"] == {"04-media": ["zig"], "home": ["glances"]}
+    assert found["stays_on_its_version"] == ["ytm-pot", "pin"] and found["built_on_the_server"] == ["own"]
+    assert found["could_not_check"]["mine"].startswith("the registry wants a login")
+    # Something the user doesn't want to hear about
+    assert not (await tool(client, "ignore", what="container_update", text="04-media"))[1]
+    images[6]["newest"] = "c" * 16
+    assert await report() is None
+
+    # In the overview, by container, so a renewed one isn't called old
+    images[0]["id"] = f"{1:064x}"
+    images[0]["newest"] = "d" * 16
+    images[1].update(status="newer", id="f" * 64)
+    await report()
+    overview = json.loads((await tool(client, "list_containers"))[0])
+    assert overview["newer_images_looked_up"][:2] == "20" and not any("id" in c for c in overview["containers"])
+
+
+def test_newer_is_matched_by_container():
+    from custom_components.ai_mechanic import image_updates
+
+    items = [{"id": "a", "status": "newer"}, {"id": "b", "status": "current"}]
+    assert image_updates.newer_ids(SimpleNamespace(stored={"images": {"at": "x", "items": items}})) == ("x", {"a"})
+    assert image_updates.newer_ids(SimpleNamespace(stored={"images": None})) == ("", set())

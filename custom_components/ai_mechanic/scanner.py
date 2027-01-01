@@ -58,6 +58,7 @@ IGNORABLE = {
     "repair": {"repair"},
     "log_errors": {"log_errors"},
     "notifications": {"notifications"},
+    "container_update": {"container_update"},
 }
 # Batteries of phones and people, not of things in the house.
 PHONE_PLATFORMS = {"mobile_app", "google_maps", "icloud", "life360", "owntracks"}
