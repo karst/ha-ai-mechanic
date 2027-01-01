@@ -94,6 +94,7 @@ def mechanic(hass):
         told.append(text)
 
     fake.async_tell = tell
+    fake.busy = lambda: "something" if fake.installing else None
     return fake
 
 

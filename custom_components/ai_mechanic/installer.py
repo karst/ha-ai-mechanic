@@ -32,6 +32,7 @@ from .code_check import Report, inspect
 from .const import DOMAIN
 from .discovery import _clean
 from .fixes import FixError
+from .updates import async_back_up
 
 if TYPE_CHECKING:
     from .mechanic import Mechanic
@@ -294,8 +295,8 @@ async def async_begin(
     """Check everything that can be checked now, and install in the background."""
     name = parse_name(text)
     marketplace = _marketplace(hass)
-    if mechanic.installing or mechanic.stored["updating"]:
-        raise FixError("Something else is still being installed. Try again later.")
+    if busy := mechanic.busy():
+        raise FixError(f"Something else is still running: {busy}. See updates.")
     if not marketplace.warning_acceptances:
         raise FixError("Open the Marketplace in Home Assistant first and accept its warning.")
     known = marketplace.repositories
@@ -362,12 +363,7 @@ async def _install(
 async def _back_up_and_install(
     hass: HomeAssistant, name: str, title: str, checked: Checked | None
 ) -> str:
-    try:
-        await hass.services.async_call("backup", "create_automatic", blocking=True)
-    except Exception:  # noqa: BLE001
-        raise FixError(
-            "No backup could be made. Set up automatic backups in Settings > System > Backups."
-        ) from None
+    await async_back_up(hass)
     marketplace = _marketplace(hass)
     known = marketplace.repositories
     repository = known.get_by_full_name(name)

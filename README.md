@@ -93,6 +93,8 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - **why hasn't my bed sensor triggered?**: look back up to 10 days, if Home Assistant records that sensor
 - **why doesn't Bluetooth work?**: looks at the adapters, drivers, firmware and system log of your server, without changing anything
 - **install Philips HomeID**: installs a custom integration after a backup and your tap, and gives you the link to set it up
+- **install all updates**: one tap, one backup, and one message with what worked and what didn't
+- **how far are the updates?**: see what is running, and where it hangs. **Stop the updates** starts no new ones
 - **which devices can I still add?**: what Home Assistant has noticed on your network and Bluetooth, with an integration that may fit. The daily update mentions a new one once
 - **any notifications?** or **dismiss the hOn ones**: read, search and clear the notifications in Home Assistant
 - **what do you still need?**: see the requests for abilities Claude was missing. When it can't do something, it writes one that you can paste to whoever maintains this repository
@@ -115,7 +117,7 @@ cd ~/ha-ai-mechanic && git pull && linux/update.sh
 - Claude can only switch plugs, lights and helpers after your tap, for a test you asked for. Doors, gates, locks, alarms and sirens are refused, and so is switching off what looks like your router or server. That goes by name, so read what the request says. After an off-and-on test the device is switched on again, also if Home Assistant restarts in between.
 - Sharing with Alexa or Google needs your tap, and can be undone. Locks, alarms, doors, gates, cameras and scripts can't be shared from here.
 - Lifting a login ban is always one address at a time, after your tap. Claude can't add bans, change who may log in, or change the limit.
-- An automation change is checked first, and the old version is kept for **undo**. An update only starts after a backup.
+- An automation change is checked first, and the old version is kept for **undo**. Updates start after a backup, unless you ask for none. Waiting has limits: 45 minutes for a backup and 15 for each update. What takes longer isn't cut off, but no longer blocks the rest.
 - Only allow yourself in Telegram: anyone on the allowlist can approve fixes.
 - When you chat, the details Claude looks up, such as problems and the names and states of the entities for a card, are sent to Anthropic, like any other Claude conversation.
 

@@ -320,9 +320,10 @@ class ComposeJobs:
 
     async def _back_up_first(self, project: str) -> None:
         try:
-            await self._mechanic.hass.services.async_call(
-                "backup", "create_automatic", blocking=True
-            )
+            # Here, because updates needs the scanner and that may need this.
+            from .updates import async_back_up  # noqa: PLC0415
+
+            await async_back_up(self._mechanic.hass)
             await self._queue(project)
         except Exception:  # noqa: BLE001
             _LOGGER.warning("No backup could be made before updating a project")

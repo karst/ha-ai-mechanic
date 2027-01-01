@@ -70,6 +70,7 @@ from .scanner import (
     problem_ignored,
 )
 from .switching import async_finish
+from .updates import Updates
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -135,6 +136,7 @@ class Mechanic:
         self.handle: Callable[[str, web.Request], Awaitable[web.Response]]
         self.experiments = dashboards.Experiments(hass)
         self.jobs = ComposeJobs(self)
+        self.updates = Updates(self)
         self.problems: list[Problem] = []
         self.last_scan: datetime | None = None
         self.listeners: list[Callable[[], None]] = []
@@ -519,8 +521,8 @@ class Mechanic:
 
     async def async_update_everything(self) -> str:
         """Update both halves now. The result comes as a message."""
-        if self._updating_self or self.installing or self._data["updating"]:
-            raise fixes.FixError("Something is being installed already. Try again later.")
+        if busy := self.busy():
+            raise fixes.FixError(f"Something else is still running: {busy}. See updates.")
         # Not tied to this entry, because the update reloads it.
         self.hass.async_create_background_task(
             self._update_everything(), "ai_mechanic update everything"
@@ -776,32 +778,17 @@ class Mechanic:
         await self.async_changed(None)
         return "The previous version is back."
 
-    async def async_begin_update(self, entity_id: str) -> str:
-        """Install an update in the background."""
-        fixes.check_update(self.hass, entity_id)
-        if self._data["updating"] or self.installing:
-            raise fixes.FixError("Another update is still running.")
-        state = self.hass.states.get(entity_id)
-        name = state.attributes.get("title") or state.name
-        self._data["updating"] = {"entity_id": entity_id, "name": name}
-        await self._save()
-        self.entry.async_create_background_task(
-            self.hass, self._update(entity_id, name), "ai_mechanic update"
-        )
-        return (
-            f"Started: a backup, then the update for {name}. "
-            "Home Assistant itself sends a message when it's done."
-        )
-
-    async def _update(self, entity_id: str, name: str) -> None:
-        try:
-            await fixes.install_update(self.hass, entity_id)
-            message = f"✅ {name} is updated."
-        except Exception as err:  # noqa: BLE001
-            message = f"❌ The update for {name} failed: {err}"
-        self._data["updating"] = None
-        await self._save()
-        await self.async_tell(message)
+    def busy(self) -> str | None:
+        """Say what keeps other updates waiting, or nothing."""
+        if running := self.updates.holding():
+            return running
+        if self.installing:
+            return "a new integration is being installed"
+        if self.switching:
+            return "a test that switches a device"
+        if self._updating_self:
+            return "AI Mechanic is updating itself"
+        return None
 
     async def _update_self(self, _now: datetime) -> str:
         """Install the newest tested version, one attempt at a time."""
@@ -881,7 +868,7 @@ class Mechanic:
         if self.switching:
             raise fixes.FixError("A test is still running. Try again in a moment.")
         if self._data["updating"] or self.installing:
-            raise fixes.FixError("An update is still running. Try again when it's done.")
+            raise fixes.FixError(f"Something is still running: {self.busy()}. See updates.")
         if errors := await async_check_ha_config_file(self.hass):
             raise fixes.FixError(
                 f"Not restarted, because the configuration has a mistake: {errors}"
@@ -908,15 +895,4 @@ class Mechanic:
         )
 
     async def _check_update(self, _now: datetime) -> None:
-        if not (updating := self._data["updating"]):
-            return
-        self._data["updating"] = None
-        await self._save()
-        state = self.hass.states.get(updating["entity_id"])
-        if state and state.state == STATE_OFF:
-            await self.async_tell(f"✅ {updating['name']} is updated.")
-        else:
-            await self.async_tell(
-                f"⚠️ I couldn't confirm the update for {updating['name']}. "
-                "Check Settings in Home Assistant."
-            )
+        await self.updates.async_after_restart()

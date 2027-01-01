@@ -230,7 +230,7 @@ async def test_mcp_basics(hass, mechanic, hass_client_no_auth):
     init = await (await rpc(client, "initialize", {"protocolVersion": "2025-06-18"})).json()
     assert init["result"]["protocolVersion"] == "2025-06-18"
     names = {t["name"] for t in (await (await rpc(client, "tools/list")).json())["result"]["tools"]}
-    assert "update_automation" in names and len(names) == 56
+    assert "update_automation" in names and len(names) == 59
     assert (await tool(client, "scan"))[0] == "No problems."
     assert (await tool(client, "details", number=4))[1]
     assert (await tool(client, "nope"))[1]
@@ -299,11 +299,13 @@ async def test_invalid_or_secret_automation_is_refused(hass, mechanic, automatio
 
 async def test_updates(hass, mechanic, aioclient_mock, hass_client_no_auth):
     client = await hass_client_no_auth()
-    hass.states.async_set("update.a", "on", {"title": "Core", "latest_version": "2", "supported_features": 8})
+    hass.states.async_set("update.a", "on", {"title": "Core", "latest_version": "2", "supported_features": 9})
     hass.states.async_set("update.b", "on", {"title": "Plug", "latest_version": "2", "supported_features": 1})
     assert "2 updates are waiting" in await mechanic.async_report()
     install = async_mock_service(hass, "update", "install")
-    assert not (await tool(client, "install_update", entity_id="update.a"))[1]
+    with patch("custom_components.ai_mechanic.updates.Updates._confirmed", return_value=True):
+        assert not (await tool(client, "install_update", entity_id="update.a"))[1]
+        await hass.async_block_till_done(wait_background_tasks=True)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert install[0].data == {"entity_id": "update.a", "backup": True}
     assert sent(aioclient_mock)[-1] == "✅ Core is updated."

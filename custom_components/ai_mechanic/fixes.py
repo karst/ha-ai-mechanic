@@ -10,7 +10,7 @@ import uuid
 from homeassistant.components.automation.config import async_validate_config_item
 from homeassistant.config import AUTOMATION_CONFIG_PATH
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_ON, STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -27,7 +27,6 @@ FORBIDDEN = re.compile(
     r"recorder|backup|command_line)\.|ai_mechanic\.(?!send_message(?!\w)))",
     re.I,
 )
-UPDATE_CAN_BACK_UP = 8
 
 
 class FixError(HomeAssistantError):
@@ -174,38 +173,6 @@ async def replace_entity(
     if changed == config:
         raise FixError(f"{old} wasn't found in that automation.")
     return await update_automation(hass, entity_id, changed)
-
-
-def check_update(hass: HomeAssistant, entity_id: str) -> None:
-    """Raise if an update can't be installed."""
-    state = hass.states.get(entity_id)
-    if state is None or state.domain != "update" or state.state != STATE_ON:
-        raise FixError("There is no such update waiting.")
-    registry = er.async_get(hass)
-    entity = registry.async_get(entity_id)
-    if entity and entity.device_id and any(
-        e.domain in PROTECTED_DOMAINS
-        for e in er.async_entries_for_device(registry, entity.device_id)
-    ):
-        raise FixError("This update is for a lock or alarm, which is off limits.")
-
-
-async def install_update(hass: HomeAssistant, entity_id: str) -> None:
-    """Back up, then install one update."""
-    check_update(hass, entity_id)
-    data: dict[str, Any] = {"entity_id": entity_id}
-    features = hass.states.get(entity_id).attributes.get("supported_features", 0)
-    if features & UPDATE_CAN_BACK_UP:
-        data["backup"] = True
-    else:
-        try:
-            await hass.services.async_call("backup", "create_automatic", blocking=True)
-        except Exception as err:
-            raise FixError(
-                "No backup could be made, so nothing was installed. "
-                "Set up automatic backups in Settings > System > Backups."
-            ) from err
-    await hass.services.async_call("update", "install", data, blocking=True)
 
 
 # Maintenance controls: only what a device itself marks as configuration or

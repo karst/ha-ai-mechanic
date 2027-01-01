@@ -3,6 +3,11 @@
 from .const import VERSION
 
 CHANGES: dict[str, list[str]] = {
+    "0.30.0": [
+        "Say \"install all updates\": one tap on Allow, one backup, and one message at the end.",
+        "An update or backup that hangs no longer blocks the rest. Ask \"how far are the "
+        "updates?\" to see what is running.",
+    ],
     "0.29.0": [
         "I can show which addresses are banned after wrong logins, and lift one ban "
         "after your tap on Allow. No restart needed.",

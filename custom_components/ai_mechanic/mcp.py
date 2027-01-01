@@ -113,9 +113,39 @@ TOOLS = [
         },
     ),
     _tool(
+        "updates",
+        "What updates are waiting, and how far a running update or backup is. Also says what "
+        "keeps new ones from starting.",
+        {},
+        True,
+    ),
+    _tool(
         "install_update",
-        "Make a backup and install one update.",
+        "Make a backup and install one update. For more than one, use install_updates.",
         {"entity_id": {"type": "string", "description": "For example update.home_assistant_core_update"}},
+    ),
+    _tool(
+        "install_updates",
+        "Make one backup and install these updates one after another, also if one of them "
+        "fails. One message at the end.",
+        {
+            "summary": {
+                "type": "string",
+                "description": "Which updates, by name, and whether there is a backup",
+            },
+            "entity_ids": {"type": "array", "items": {"type": "string"}},
+        },
+        optional={
+            "backup": {
+                "type": "boolean",
+                "description": "True by default. False only if the user asks for that",
+            }
+        },
+    ),
+    _tool(
+        "stop_updates",
+        "Start no more updates from the running list, and stop waiting for the current one.",
+        {},
     ),
     _tool(
         "find_integration",
@@ -609,7 +639,15 @@ async def _call(hass: HomeAssistant, mechanic: Mechanic, name: str, args: dict) 
         await mechanic.async_changed(undo)
         return "Done. The automation loaded without errors. It can be undone."
     if name == "install_update":
-        return await mechanic.async_begin_update(args["entity_id"])
+        return await mechanic.updates.async_begin([str(args["entity_id"])], True)
+    if name == "install_updates":
+        return await mechanic.updates.async_begin(
+            [str(e) for e in args["entity_ids"]], args.get("backup") is not False
+        )
+    if name == "updates":
+        return _json(mechanic.updates.status())
+    if name == "stop_updates":
+        return mechanic.updates.stop()
     if name == "find_integration":
         return _json(installer.find(hass, str(args["search"])))
     if name == "check_integration":
